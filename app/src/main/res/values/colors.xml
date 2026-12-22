@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#111418</color>
+    <color name="bg_surface">#191E24</color>
+    <color name="ic_launcher_bg">#111418</color>
+    <color name="accent_emerald">#34D399</color>
+</resources>

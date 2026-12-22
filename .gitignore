@@ -1,0 +1,24 @@
+# Gradle / Android build artifacts
+.gradle/
+build/
+app/build/
+dist/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local environment & IDE files
+local.properties
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Signing keys & secrets
+*.jks
+*.keystore
+signing.properties
+
+# OS files
+.DS_Store
+Thumbs.db
