@@ -11,6 +11,15 @@ import org.junit.Test
 class PrivateLogUploaderTest {
 
     @Test
+    fun diagnosticTokenFormat_doesNotAllowOtherCredentialSchemes() {
+        assertTrue(DiagnosticTokenStore.validToken("github_pat_" + "A".repeat(30)))
+        assertTrue(DiagnosticTokenStore.validToken("ghp_" + "a".repeat(36)))
+        assertFalse(DiagnosticTokenStore.validToken("Bearer example"))
+        assertFalse(DiagnosticTokenStore.validToken("github_pat_short"))
+        assertFalse(DiagnosticTokenStore.validToken("github_pat_" + "a".repeat(30) + " "))
+    }
+
+    @Test
     fun parseRepoSlug_validatesFormat() {
         assertEquals("MrTwisterKRR" to "MonjaroCleaner-Logs", PrivateLogUploader.parseRepoSlug("MrTwisterKRR/MonjaroCleaner-Logs"))
         assertNull(PrivateLogUploader.parseRepoSlug("invalid"))

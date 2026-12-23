@@ -17,11 +17,6 @@ val githubLogsRepo = (localProps.getProperty("github.logs.repo")
     ?: "MrTwisterKRR/MonjaroCleaner-Logs")
     .trim()
     .replace("\"", "")
-val githubLogsToken = (localProps.getProperty("github.logs.token")
-    ?: System.getenv("GITHUB_LOGS_TOKEN")
-    ?: "")
-    .trim()
-    .replace("\"", "")
 
 android {
     namespace = "com.monjaro.accelerator"
@@ -35,7 +30,6 @@ android {
         versionName = "2.2.3"
 
         buildConfigField("String", "GITHUB_LOGS_REPO", "\"$githubLogsRepo\"")
-        buildConfigField("String", "GITHUB_LOGS_TOKEN", "\"$githubLogsToken\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

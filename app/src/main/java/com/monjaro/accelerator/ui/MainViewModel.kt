@@ -83,6 +83,7 @@ data class SettingsUiState(
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateTag: String? = null,
     val autoUploadCrashes: Boolean = true,
+    val diagnosticTokenConfigured: Boolean = false,
     val themePreference: ThemePreference = ThemePreference.DARK,
     val whitelist: Set<String> = emptySet(),
 )
@@ -212,7 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (pendingCrash != null &&
                 settingsStore.autoUploadCrashes &&
-                com.monjaro.accelerator.BuildConfig.GITHUB_LOGS_TOKEN.isNotBlank()
+                privateLogUploader.hasToken()
             ) {
                 launch {
                     val body = privateLogUploader.collectFullDiagnosticsBody(pendingCrash)
@@ -863,6 +864,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(pendingCrashText = null) }
     }
 
+    fun saveDiagnosticToken(value: String) {
+        viewModelScope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { privateLogUploader.saveToken(value) }
+            _state.update { it.copy(settings = readSettings()) }
+            showFeedback(if (ok) "Ключ диагностики сохранён на устройстве" else "Не удалось сохранить ключ. Проверьте формат токена и хранилище Android.", !ok)
+        }
+    }
+
+    fun clearDiagnosticToken() {
+        viewModelScope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { privateLogUploader.clearToken() }
+            _state.update { it.copy(settings = readSettings()) }
+            showFeedback(if (ok) "Ключ диагностики удалён" else "Не удалось удалить ключ", !ok)
+        }
+    }
+
     fun setAutoUploadCrashes(enabled: Boolean) {
         settingsStore.autoUploadCrashes = enabled
         _state.update { it.copy(settings = readSettings()) }
@@ -901,6 +918,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoCheckUpdates = settingsStore.autoCheckUpdates,
         skippedUpdateTag = settingsStore.skippedUpdateTag,
         autoUploadCrashes = settingsStore.autoUploadCrashes,
+        diagnosticTokenConfigured = privateLogUploader.hasToken(),
         themePreference = settingsStore.themePreference,
         whitelist = settingsStore.whitelist,
     )

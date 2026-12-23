@@ -44,7 +44,7 @@
 
 В приложении встроен перехватчик сбоев (`CrashReporter`), который сохраняет стек падения локально (`files/pending_crash.txt` и `/sdcard/MonjaroCleaner/logs/last_crash.txt`) и при следующем запуске позволяет отправить отчёт в **приватный** GitHub-репозиторий (по умолчанию `MrTwisterKRR/MonjaroCleaner-Logs`, скрыт от публичных пользователей):
 
-- Параметры отправки задаются **только на этапе сборки** через `local.properties` (`github.logs.repo` и `github.logs.token`, файл исключён из Git). В интерфейсе приложения никаких настроек репозитория или токенов нет.
+- Репозиторий отчётов задаётся безопасным именем при сборке, ключ вводится на устройстве и хранится зашифрованным. Ключ не является частью APK.
 - Все токены автоматически редактируются (`[REDACTED]`) перед отправкой и **не сохраняются** в публичный файл настроек `/sdcard/MonjaroCleaner/settings.json`.
 
 ---
@@ -91,7 +91,7 @@ chmod +x gradlew
 
 - CPU: interval-based total and per-process utilization; 60-second history.
 - AOT: verified completion marker and corrected ADB command status; no automatic retry of uncertain operations.
-- Public CI builds do not embed a private GitHub access token. Diagnostics can be exported locally; configure log collection securely for internal deployments.
+- Public CI builds do not embed a private GitHub access token. Configure the per-device diagnostic token in Settings, or export diagnostics locally.
 
 ## 2.2.3 — пилот Android 9
 
@@ -101,4 +101,4 @@ chmod +x gradlew
 - Отчёт включает код завершения, выбранный фильтр, вывод компиляции и только связанные с пакетом/PID строки ART; полный диагностический ZIP по-прежнему содержит локальный `aot-last.txt`.
 - Проверка на конкретном ГУ необходима: прошивка может отказать и при поддерживаемом синтаксисе. Изменения выполнять только на стоящем автомобиле; не отключать питание во время компиляции. CI APK предназначен для испытаний; обновление установленного APK требует совпадения подписи.
 
-Порядок теста на Android 9: дождаться завершения любой текущей компиляции; выбрать лёгкий режим Навигатора, дождаться подтверждения фактического фильтра, замерить холодный запуск; при отказе отправить новый диагностический отчёт. Отрицательный результат не является поводом удалять данные приложения или повышать привилегии.
+Публичный APK не содержит токен GitHub. Для закрытых отчётов в «Настройки → Отчёты о сбоях и диагностика» введите отдельный fine-grained PAT с доступом Issues: Read/Write только к закрытому репозиторию отчётов. Он хранится зашифрованным через AndroidKeyStore, не включается в экспорт настроек. При отсутствии ключа отчёт сохраняется локально. Для ранее опубликованной частной сборки с токеном в BuildConfig рекомендуется заменить токен. Не публикуйте секреты или ключ подписи.

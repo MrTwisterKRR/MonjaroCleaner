@@ -393,6 +393,7 @@ fun SettingsTab(
     var compileMode by remember(s) { mutableStateOf(s.compileMode) }
     var autoForceStop by remember(s) { mutableStateOf(s.autoForceStop) }
     var autoBoostOnBoot by remember(s) { mutableStateOf(s.autoBoostOnBoot) }
+    var diagnosticToken by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Настройки", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -590,9 +591,27 @@ fun SettingsTab(
             }
         }
 
-        // Clean user-facing crash reporting card (no repo/token fields)
+        // Token is entered once per device; it is not embedded in public APKs.
         StoreCard(modifier = Modifier.fillMaxWidth()) {
             Text("Отчёты о сбоях и диагностика", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (s.diagnosticTokenConfigured) "Закрытый приёмник: ключ настроен" else "Закрытый приёмник: требуется ключ",
+                color = if (s.diagnosticTokenConfigured) p.success else p.warning, fontSize = 14.sp)
+            OutlinedTextField(
+                value = diagnosticToken,
+                onValueChange = { diagnosticToken = it.take(512) },
+                label = { Text("Ключ диагностики GitHub") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StoreSecondaryButton("Сохранить ключ", enabled = diagnosticToken.isNotBlank(), onClick = {
+                    viewModel.saveDiagnosticToken(diagnosticToken)
+                    diagnosticToken = ""
+                })
+                if (s.diagnosticTokenConfigured) StoreSecondaryButton("Удалить ключ", onClick = viewModel::clearDiagnosticToken)
+            }
             SettingSwitchRow(
                 title = "Автоотправка отчётов о сбоях",
                 subtitle = "Помогает быстрее исправлять ошибки после падения",

@@ -23,6 +23,11 @@ class PrivateLogUploader(
     private val context: Context,
     private val shellManager: ShellManager,
 ) {
+    private val credentials = DiagnosticTokenStore(context)
+    fun hasToken(): Boolean = !credentials.read().isNullOrBlank()
+    fun saveToken(value: String): Boolean = credentials.write(value)
+    fun clearToken(): Boolean = credentials.clear()
+
     suspend fun collectFullDiagnosticsBody(crashStack: String?): String = withContext(Dispatchers.IO) {
         val dataStat = runCatching {
             val s = StatFs("/data")
@@ -81,7 +86,7 @@ class PrivateLogUploader(
 
     suspend fun uploadPrivateIssue(
         repoSlug: String = BuildConfig.GITHUB_LOGS_REPO,
-        token: String = BuildConfig.GITHUB_LOGS_TOKEN,
+        token: String = credentials.read().orEmpty(),
         title: String,
         body: String,
         labels: List<String>,
@@ -99,9 +104,9 @@ class PrivateLogUploader(
                 file
             }.getOrNull()
             val msg = if (savedFile != null) {
-                "Лог сохранён локально (${savedFile.name}). Для отправки на GitHub добавьте github.logs.token в local.properties при сборке."
+                "Лог сохранён локально (${savedFile.name}). Для отправки настройте ключ диагностики в приложении."
             } else {
-                "Отправка отчётов не настроена: добавьте github.logs.token в local.properties при сборке."
+                "Отправка отчётов не настроена: задайте ключ диагностики в настройках."
             }
             return@withContext Result.failure(IllegalStateException(msg))
         }
