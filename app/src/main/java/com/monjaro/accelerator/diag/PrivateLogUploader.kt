@@ -60,6 +60,16 @@ class PrivateLogUploader(
             appendLine(memInfo.take(1_500))
             appendLine("```")
             appendLine()
+            val aot = runCatching {
+                File(context.filesDir, "aot-upload.txt").takeIf { it.isFile }?.readText()
+            }.getOrNull()
+            if (!aot.isNullOrBlank()) {
+                appendLine("### Последняя операция ART (AOT)")
+                appendLine("```text")
+                appendLine(redactSecrets(aot).take(30_000).replace("```", "'''"))
+                appendLine("```")
+                appendLine()
+            }
             appendLine("### Последние команды")
             appendLine("```text")
             appendLine(recentLogs.take(25_000))

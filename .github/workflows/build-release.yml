@@ -2,7 +2,7 @@ name: Build & Release APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'fix/monjaro-2.2.3' ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -38,7 +38,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             ASSET="MonjaroCleaner-${GITHUB_REF_NAME}.apk"
           else
-            ASSET="MonjaroCleaner-v2.2.2.apk"
+            ASSET="MonjaroCleaner-v2.2.3.apk"
           fi
           cp app/build/outputs/apk/debug/app-debug.apk "out/${ASSET}"
           (cd out && sha256sum "${ASSET}" > "${ASSET}.sha256")

@@ -350,9 +350,15 @@ fun ActiveJobStrip(jobState: OptimizationJobState) {
                         fontWeight = FontWeight.Bold,
                     )
                     val remText = when {
-                        jobState.remainingSeconds != null && jobState.remainingSeconds > 0 ->
-                            "~ост. ${OptimizationService.formatDuration(jobState.remainingSeconds)}"
-                        jobState.estimatedTotalSeconds > 0 -> "Без точного ETA"
+                        jobState.remainingSeconds != null && jobState.remainingSeconds > 0 -> {
+                            val end = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(System.currentTimeMillis() + jobState.remainingSeconds * 1000L))
+                            "≈ до $end · ${OptimizationService.formatDuration(jobState.remainingSeconds)}"
+                        }
+                        jobState.stage == com.monjaro.accelerator.service.JobStage.VERIFYING -> "Проверка результата"
+                        jobState.estimatedTotalSeconds > 0 && jobState.elapsedSeconds >= jobState.estimatedTotalSeconds ->
+                            "Оценка превышена"
+                        jobState.estimatedTotalSeconds > 0 -> "Уточняем завершение"
                         else -> ""
                     }
                     if (remText.isNotEmpty()) {

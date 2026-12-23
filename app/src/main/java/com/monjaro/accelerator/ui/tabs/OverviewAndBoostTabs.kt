@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.monjaro.accelerator.BuildConfig
 import com.monjaro.accelerator.R
 import com.monjaro.accelerator.core.AppEntry
+import com.monjaro.accelerator.core.CompileMode
 import com.monjaro.accelerator.core.DexoptStatus
 import com.monjaro.accelerator.core.SystemParsers
 import com.monjaro.accelerator.shell.ConnectionState
@@ -545,6 +546,13 @@ fun BoostTab(
                         enabled = !isBusy,
                         onClick = { viewModel.optimizeApp(yandex) },
                     )
+                    if (state.settings.compileMode != CompileMode.SPEED_PROFILE) {
+                        StoreSecondaryButton(
+                            text = "Лёгкий режим (profile)",
+                            enabled = !isBusy,
+                            onClick = { viewModel.optimizeApp(yandex, CompileMode.SPEED_PROFILE) },
+                        )
+                    }
                     StoreSecondaryButton(
                         text = "Замерить старт",
                         enabled = !isBusy,
@@ -564,7 +572,7 @@ fun BoostTab(
                         onClick = { viewModel.backupApk(yandex) },
                     )
                     StoreSecondaryButton(
-                        text = "Сбросить (--reset)",
+                        text = "Обычный режим (verify)",
                         enabled = !isBusy,
                         textColor = p.danger,
                         borderColor = p.dangerBorder,
@@ -775,7 +783,7 @@ private fun StoreAppCard(
             )
             if (entry.dexoptInfo.status == DexoptStatus.SPEED || entry.record != null) {
                 StoreSecondaryButton(
-                    text = "Сброс",
+                    text = "Обычный режим",
                     enabled = !isBusy,
                     textColor = p.danger,
                     borderColor = p.dangerBorder,

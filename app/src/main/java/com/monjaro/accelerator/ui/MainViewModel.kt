@@ -358,7 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- AOT Boost Actions ---
-    fun optimizeApp(entry: AppEntry) {
+    fun optimizeApp(entry: AppEntry, mode: CompileMode = _state.value.settings.compileMode) {
         if (!entry.isInstalled || entry.isSystemApp) {
             showFeedback("Системные приложения защищены от изменений", true)
             return
@@ -367,7 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         OptimizationService.enqueueOptimize(
             context = getApplication(),
             items = listOf(entry.packageName to entry.appName),
-            mode = _state.value.settings.compileMode,
+            mode = mode,
         )
     }
 

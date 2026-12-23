@@ -53,6 +53,38 @@ class LaunchCommandTest {
     }
 
     @Test
+    fun verifyIsNotResetAndOnlyRealResultSucceeds() {
+        val cmd = OptimizationService.buildLaunchCommand("verify", "ru.yandex.yandexnavi")
+        assertTrue(cmd.contains("cmd package compile -m verify -f ru.yandex.yandexnavi"))
+        assertFalse(cmd.contains("--reset"))
+        assertTrue(OptimizationService.compilerResultVerified(0, true, "verify", listOf("verify", "verify"), "Success"))
+        assertFalse(OptimizationService.compilerResultVerified(0, true, "verify", listOf("speed"), "Success"))
+        assertFalse(OptimizationService.compilerResultVerified(1, true, "speed", listOf("speed"), "Failure: package could not be compiled"))
+        assertFalse(OptimizationService.compilerResultVerified(0, true, "speed", listOf("speed"), "Failure: package could not be compiled"))
+        assertFalse(OptimizationService.compilerResultVerified(null, true, "speed-profile", listOf("speed-profile"), ""))
+        assertFalse(OptimizationService.compilerResultVerified(0, true, "speed-profile", listOf("run-from-apk"), "Success"))
+        assertFalse(OptimizationService.compilerResultVerified(0, false, "speed", listOf("speed"), "Success"))
+    }
+
+    @Test
+    fun remainingEstimateNeverInventsCompletion() {
+        assertEquals(60, OptimizationService.remainingEstimate(360, 300))
+        assertNull(OptimizationService.remainingEstimate(360, 360))
+        assertNull(OptimizationService.remainingEstimate(360, 400))
+    }
+
+    @Test
+    fun targetCompilerLogExcludesUnrelatedProcesses() {
+        val raw = "12-23 14:52:06.966 10635 11318 I dex2oat: related PID\n" +
+            "12-23 14:52:07.000 888 999 E dex2oat: unrelated\n" +
+            "12-23 14:52:08.000 777 999 E installd: failed ru.yandex.yandexnavi"
+        val filtered = OptimizationService.targetCompilerLines(raw, "ru.yandex.yandexnavi", setOf("10635"))
+        assertTrue(filtered.contains("related PID"))
+        assertTrue(filtered.contains("failed ru.yandex.yandexnavi"))
+        assertFalse(filtered.contains("unrelated"))
+    }
+
+    @Test
     fun parseDex2OatTelemetry_extractsCpuAndRss() {
         val psOut = """
             RUNNING

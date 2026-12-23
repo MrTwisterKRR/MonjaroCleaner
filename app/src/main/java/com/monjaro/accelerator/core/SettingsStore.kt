@@ -52,6 +52,19 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_COMPILE_MODE, value.name).apply()
         }
 
+    // Keep only the most recent verified duration per package/filter; invalidate on APK change.
+    fun getAotDuration(pkg: String, filter: String, version: Long, bytes: Long): Int? {
+        if (version < 0 || bytes <= 0) return null
+        val fields = prefs.getString("aot.duration.$pkg.$filter", null)?.split(":") ?: return null
+        if (fields.size != 3 || fields[0].toLongOrNull() != version || fields[1].toLongOrNull() != bytes) return null
+        return fields[2].toIntOrNull()?.takeIf { it in 1..1800 }
+    }
+
+    fun saveAotDuration(pkg: String, filter: String, version: Long, bytes: Long, seconds: Int) {
+        if (version >= 0 && bytes > 0 && seconds in 1..1800)
+            prefs.edit().putString("aot.duration.$pkg.$filter", "$version:$bytes:$seconds").apply()
+    }
+
     var autoForceStop: Boolean
         get() = prefs.getBoolean(KEY_AUTO_FORCE_STOP, true)
         set(value) {
