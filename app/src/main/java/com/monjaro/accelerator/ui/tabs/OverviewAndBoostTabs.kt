@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.monjaro.accelerator.BuildConfig
 import com.monjaro.accelerator.R
 import com.monjaro.accelerator.core.AppEntry
 import com.monjaro.accelerator.core.DexoptStatus
@@ -77,40 +78,40 @@ fun OverviewTab(
     viewModel: MainViewModel,
 ) {
     val p = MonjaroTheme.palette
-    val columns = if (isWide) 3 else 1
+    val columns = if (isWide) 2 else 1
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // Featured Hero Banner (matches MonjaroDev Store hero card)
-        StoreCard(contentPadding = PaddingValues(20.dp)) {
+        StoreCard(contentPadding = PaddingValues(22.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 Image(
-                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    painter = painterResource(id = R.drawable.brand_logo),
                     contentDescription = "MonjaroCleaner",
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, p.border, RoundedCornerShape(12.dp)),
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, p.border, RoundedCornerShape(14.dp)),
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
                             text = "MonjaroCleaner",
                             color = p.text,
-                            fontSize = 20.sp,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        StoreTag(text = "v2.0.0")
+                        StoreTag(text = "v${BuildConfig.VERSION_NAME}")
                         StoreTag(
                             text = if (connection.isConnected) connection.activeBackend?.label ?: "Подключено" else "Базовый режим",
                             textColor = if (connection.isConnected) p.success else p.warning,
@@ -121,13 +122,13 @@ fun OverviewTab(
                     Text(
                         text = "Единый центр AOT-ускорения, очистки ОЗУ/кэша и диагностики для ГУ Geely Monjaro. Системные приложения и модули автомобиля защищены.",
                         color = p.textDim,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
                     )
                     Text(
-                        text = "ОЗУ: ${SystemParsers.formatBytes(state.ram.usedBytes)} / ${SystemParsers.formatBytes(state.ram.totalBytes)}  ·  /data свободно: ${SystemParsers.formatBytes(state.dataStorage.freeBytes)}  ·  Ускорено speed: ${state.speedCount} из ${state.installedApps.size}",
+                        text = "ОЗУ: ${SystemParsers.formatBytes(state.ram.usedBytes)} / ${SystemParsers.formatBytes(state.ram.totalBytes)}  ·  /data свободно: ${SystemParsers.formatBytes(state.dataStorage.freeBytes)}  ·  speed: ${state.speedCount} из ${state.installedApps.size}",
                         color = p.textFaint,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -137,7 +138,7 @@ fun OverviewTab(
                     enabled = !state.isCleaning,
                     onClick = viewModel::runRamBoost,
                     leadingIcon = {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
                 )
             }
@@ -153,19 +154,19 @@ fun OverviewTab(
                 Text(
                     text = "Состояние системы",
                     color = p.text,
-                    fontSize = 18.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = "Быстрый доступ ко всем модулям обслуживания магнитолы",
                     color = p.textDim,
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                 )
             }
             Text(
                 text = "только сторонние приложения",
                 color = p.textFaint,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
         }
 
@@ -324,38 +325,38 @@ fun OverviewTab(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StoreCard(modifier = Modifier.weight(1f)) {
-                Text("Оперативная память (ОЗУ)", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Оперативная память (ОЗУ)", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 LinearProgressIndicator(
                     progress = { state.ram.usedFraction },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp)),
                     color = if (state.ram.usedFraction > 0.85f) p.danger else p.accent,
                     trackColor = p.hover,
                 )
                 Text(
                     text = "Занято ${SystemParsers.formatBytes(state.ram.usedBytes)} · Свободно ${SystemParsers.formatBytes(state.ram.availableBytes)}",
                     color = p.textFaint,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontFamily = FontFamily.Monospace,
                 )
             }
             StoreCard(modifier = Modifier.weight(1f)) {
-                Text("Внутренняя память (/data)", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Внутренняя память (/data)", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 LinearProgressIndicator(
                     progress = { state.dataStorage.usedFraction },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp)),
                     color = if (state.dataStorage.usedFraction > 0.85f) p.warning else p.success,
                     trackColor = p.hover,
                 )
                 Text(
                     text = "Занято ${SystemParsers.formatBytes(state.dataStorage.usedBytes)} · Свободно ${SystemParsers.formatBytes(state.dataStorage.freeBytes)}",
                     color = p.textFaint,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontFamily = FontFamily.Monospace,
                 )
             }
@@ -385,20 +386,20 @@ private fun OverviewTileCard(
         border = BorderStroke(1.dp, if (badgeWarn) p.warningBorder else p.border),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 iconContent()
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = title,
                         color = p.text,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -425,15 +426,15 @@ private fun OverviewTileCard(
             Text(
                 text = description,
                 color = p.textDim,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = meta,
                 color = p.textFaint,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -447,13 +448,13 @@ private fun TileIconBox(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     val p = MonjaroTheme.palette
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(52.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(p.hover)
             .border(1.dp, p.border, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
     }
 }
 
@@ -466,7 +467,7 @@ fun BoostTab(
 ) {
     val p = MonjaroTheme.palette
     val yandex = state.yandexApp
-    val columns = if (isWide) 3 else 1
+    val columns = if (isWide) 2 else 1
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Featured Yandex Navigator Hero Card
@@ -476,28 +477,28 @@ fun BoostTab(
                 yandex?.dexoptInfo?.status == DexoptStatus.SPEED -> p.successBorder
                 else -> p.border
             },
-            contentPadding = PaddingValues(18.dp),
+            contentPadding = PaddingValues(20.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 AppIconImage(
                     packageName = "ru.yandex.yandexnavi",
                     fallbackText = "ЯН",
-                    size = 64.dp,
+                    size = 72.dp,
                     loadIcon = viewModel::loadIcon,
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
                             text = "Яндекс Навигатор",
                             color = p.text,
-                            fontSize = 19.sp,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         if (yandex?.isInstalled == true) {
@@ -514,14 +515,14 @@ fun BoostTab(
                             "ru.yandex.yandexnavi — не установлен или системный"
                         },
                         color = p.textFaint,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                     if (yandex?.needsReoptimization == true) {
                         Text(
                             text = yandex.driftReason ?: "После обновления требуется повторное ускорение",
                             color = p.warning,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
@@ -583,13 +584,13 @@ fun BoostTab(
                 Text(
                     text = "Сторонние приложения",
                     color = p.text,
-                    fontSize = 18.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = "Найдено ${state.filteredApps.size} шт. · системные и пакеты автомобиля скрыты и защищены",
                     color = p.textDim,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
             if (state.driftCount > 0) {
@@ -606,7 +607,7 @@ fun BoostTab(
         OutlinedTextField(
             value = state.searchQuery,
             onValueChange = viewModel::setSearchQuery,
-            placeholder = { Text("Поиск приложений...", color = p.textFaint, fontSize = 14.sp) },
+            placeholder = { Text("Поиск приложений...", color = p.textFaint, fontSize = 16.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.textFaint) },
             trailingIcon = if (state.searchQuery.isNotEmpty()) {
                 {
@@ -708,23 +709,23 @@ private fun StoreAppCard(
             entry.isFrozen -> p.border
             else -> p.border
         },
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(16.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             AppIconImage(
                 packageName = entry.packageName,
                 fallbackText = entry.appName,
-                size = 50.dp,
+                size = 56.dp,
                 loadIcon = loadIcon,
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = entry.appName,
                     color = p.text,
-                    fontSize = 15.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -743,7 +744,7 @@ private fun StoreAppCard(
         Text(
             text = "${entry.packageName} · v${entry.versionName} · ${SystemParsers.formatBytes(entry.apkSizeBytes)}",
             color = p.textFaint,
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -753,7 +754,7 @@ private fun StoreAppCard(
             Text(
                 text = entry.driftReason,
                 color = p.warning,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -813,13 +814,13 @@ private fun SmallActionIcon(
     val p = MonjaroTheme.palette
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(46.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(p.input)
             .border(1.dp, p.border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(17.dp))
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(21.dp))
     }
 }

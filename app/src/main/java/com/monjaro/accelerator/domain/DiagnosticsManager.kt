@@ -4,9 +4,10 @@ import android.content.Context
 import android.net.TrafficStats
 import android.os.Build
 import android.os.Environment
+import com.monjaro.accelerator.BuildConfig
 import com.monjaro.accelerator.core.AppEntry
 import com.monjaro.accelerator.core.AppRepository
-import com.monjaro.accelerator.core.CpuSnapshot
+import com.monjaro.accelerator.core.CpuProcessSampler
 import com.monjaro.accelerator.core.CpuUsageReport
 import com.monjaro.accelerator.core.CrashEntry
 import com.monjaro.accelerator.core.ProcessStat
@@ -27,6 +28,8 @@ import java.util.zip.ZipOutputStream
 data class CpuDiagnosticsSnapshot(
     val usage: CpuUsageReport,
     val topProcesses: List<ProcessStat>,
+    val measuredProcessPercent: Float = 0f,
+    val measuredProcessCount: Int = 0,
 )
 
 data class AppTrafficStat(
@@ -51,34 +54,42 @@ class DiagnosticsManager(
     private val settingsStore: SettingsStore,
     private val shellManager: ShellManager,
 ) {
-    @Volatile
-    private var prevCpuSnapshot: CpuSnapshot? = null
 
     suspend fun sampleCpu(): CpuDiagnosticsSnapshot? = withContext(Dispatchers.IO) {
         if (!shellManager.connectionState.value.isConnected) return@withContext null
-
-        val first = prevCpuSnapshot ?: run {
-            val s1 = SystemParsers.parseProcStat(
-                shellManager.exec("cat /proc/stat", timeoutMs = 5_000L, silentLog = true).output
-            ) ?: return@withContext null
-            delay(350L)
-            s1
-        }
-        val second = SystemParsers.parseProcStat(
-            shellManager.exec("cat /proc/stat", timeoutMs = 5_000L, silentLog = true).output
-        ) ?: return@withContext null
-
-        prevCpuSnapshot = second
+        val sampleCmd = "cat /proc/stat; echo __PROC__; cat /proc/[0-9]*/stat 2>/dev/null; echo __END__"
+        val firstRes = shellManager.exec(sampleCmd, timeoutMs = 12_000L, silentLog = true)
+        delay(1000L)
+        val secondRes = shellManager.exec(sampleCmd, timeoutMs = 12_000L, silentLog = true)
+        if (!firstRes.isSuccess || !secondRes.isSuccess) return@withContext null
+        val first = SystemParsers.parseProcStat(firstRes.output.substringBefore("__PROC__")) ?: return@withContext null
+        val second = SystemParsers.parseProcStat(secondRes.output.substringBefore("__PROC__")) ?: return@withContext null
+        val totalDelta = second.total.total - first.total.total
+        if (totalDelta <= 0) return@withContext null
+        val pageSize = runCatching { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) }
+            .getOrDefault(4096L).takeIf { it > 0 } ?: 4096L
+        val oldProcs = CpuProcessSampler.parse(firstRes.output.substringAfter("__PROC__", ""), pageSize)
+        val newProcs = CpuProcessSampler.parse(secondRes.output.substringAfter("__PROC__", ""), pageSize)
         val usage = SystemParsers.computeCpuDelta(first, second)
-
-        val psOut = shellManager.exec(
-            "ps -Ao pid,pcpu,rss,name 2>/dev/null | head -n 45",
-            timeoutMs = 8_000L,
-            silentLog = true,
-        ).output
-        val procs = SystemParsers.parseTopProcesses(psOut, limit = 12)
-        CpuDiagnosticsSnapshot(usage = usage, topProcesses = procs)
+        val procs = CpuProcessSampler.compute(oldProcs, newProcs, totalDelta)
+        val names = shellManager.exec("ps -Ao pid,name 2>/dev/null", timeoutMs = 5_000L, silentLog = true)
+            .output.lineSequence().mapNotNull { line ->
+                val fields = line.trim().split(Regex("\\s+"), limit = 2)
+                val pid = fields.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+                pid to (fields.getOrNull(1) ?: "")
+            }.toMap()
+        val pm = context.packageManager
+        val resolved = procs.take(20).map { proc ->
+            val rawName = names[proc.pid]?.takeIf { it.isNotBlank() } ?: proc.name
+            val pkgCandidate = rawName.substringBefore(':')
+            val info = if (pkgCandidate.contains('.')) repository.getApplicationInfoSafe(pkgCandidate) else null
+            val label = info?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+            proc.copy(name = if (!label.isNullOrBlank() && label != rawName) "$label ($rawName)" else rawName,
+                      isUserApp = info != null && repository.isUserInstalledPackage(pkgCandidate))
+        }
+        CpuDiagnosticsSnapshot(usage, resolved, procs.sumOf { it.cpuPercent.toDouble() }.toFloat(), procs.size)
     }
+
 
     suspend fun readCrashes(): List<CrashEntry> = withContext(Dispatchers.IO) {
         if (!shellManager.connectionState.value.isConnected) return@withContext emptyList()
@@ -166,7 +177,7 @@ class DiagnosticsManager(
             val outZip = File(dir, "monjaro-diag-$stamp.zip")
 
             val deviceInfo = buildString {
-                appendLine("App: MonjaroCleaner v2.0.0")
+                appendLine("App: MonjaroCleaner v${BuildConfig.VERSION_NAME}")
                 appendLine("Model: ${Build.MANUFACTURER} ${Build.MODEL}")
                 appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 appendLine("Fingerprint: ${Build.FINGERPRINT}")
@@ -201,6 +212,9 @@ class DiagnosticsManager(
                 putText("commands.log", cmdLogs)
                 putText("meminfo.txt", memInfo)
                 putText("dexopt.txt", dexopt)
+                File(context.filesDir, "aot-last.txt").takeIf { it.isFile }?.let {
+                    putText("aot-last.txt", it.readText().takeLast(96_000))
+                }
             }
             outZip
         }

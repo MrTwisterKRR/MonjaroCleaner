@@ -111,4 +111,58 @@ class SystemParsersTest {
         assertEquals("com.example.buggy", crashes[0].process)
         assertTrue(crashes[0].summary.contains("NullPointerException"))
     }
+
+    @Test
+    fun parseSizeTokenToBytes_handlesUnits() {
+        assertEquals(412L * 1024L * 1024L, SystemParsers.parseSizeTokenToBytes("412M"))
+        assertEquals((1.5 * 1024.0 * 1024.0 * 1024.0).toLong(), SystemParsers.parseSizeTokenToBytes("1.5G"))
+        assertEquals(512L * 1024L, SystemParsers.parseSizeTokenToBytes("512K"))
+        assertEquals(1024L * 1024L, SystemParsers.parseSizeTokenToBytes("1024"))
+    }
+
+    @Test
+    fun parseTopCommandOutput_standardToyboxTop() {
+        val raw = """
+            Tasks: 312 total, 2 running, 310 sleeping
+              PID USER         PR  NI VIRT  RES  SHR S[%CPU] %MEM     TIME+ ARGS
+             1420 system       18  -2 5.4G 412M 210M S 45.2  3.4  12:34.56 system_server
+             8821 u0_a145      20   0 4.2G 680M 190M R 185.0 5.6   8:01.20 ru.yandex.yandexnavi
+              112 root         20   0    0    0    0 S  0.0  0.0   0:00.12 [kworker/0:1]
+             9120 shell        20   0  12M 3.2M 2.1M R  4.5  0.0   0:00.05 top -b -n 1
+        """.trimIndent()
+        val list = SystemParsers.parseTopCommandOutput(raw, limit = 10)
+        assertEquals(2, list.size)
+        assertEquals("ru.yandex.yandexnavi", list[0].name)
+        assertEquals(185.0f, list[0].cpuPercent, 0.01f)
+        assertEquals("system_server", list[1].name)
+    }
+
+    @Test
+    fun parseTopCommandOutput_compactFourColumnTop() {
+        val raw = """
+              PID %CPU  RES ARGS
+             5500 212.5 512M dex2oat64 --zip-fd=5
+             1001  14.2 128M surfaceflinger
+               23   0.0   0K [ksoftirqd/2]
+        """.trimIndent()
+        val list = SystemParsers.parseTopCommandOutput(raw, limit = 10)
+        assertEquals(2, list.size)
+        assertEquals("dex2oat64", list[0].name)
+        assertEquals("surfaceflinger", list[1].name)
+    }
+
+    @Test
+    fun parseTopCommandOutput_psFallbackSkipsZeroRssKernelThreads() {
+        val raw = """
+              PID %CPU   RSS NAME
+                1  2.8  6144 init
+                2  0.0     0 kthreadd
+                3  0.0     0 [kworker/0:0]
+             4210 38.4 390000 ru.yandex.yandexnavi
+        """.trimIndent()
+        val list = SystemParsers.parseTopCommandOutput(raw, limit = 10)
+        assertEquals(2, list.size)
+        assertEquals("ru.yandex.yandexnavi", list[0].name)
+        assertEquals("init", list[1].name)
+    }
 }

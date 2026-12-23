@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 class ShizukuShellService : IShellService.Stub() {
 
     override fun exec(command: String): String {
-        val wrapped = "$command; echo \"\"; echo \"$EXIT_MARKER\$?\""
+        val wrapped = "$command; rc=\$?; echo \"\"; echo \"$EXIT_MARKER\$rc\""
         return try {
             val process = ProcessBuilder("sh", "-c", wrapped)
                 .redirectErrorStream(true)

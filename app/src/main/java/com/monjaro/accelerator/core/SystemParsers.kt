@@ -39,6 +39,7 @@ data class ProcessStat(
     val cpuPercent: Float,
     val rssBytes: Long,
     val name: String,
+    val isUserApp: Boolean = false,
 )
 
 enum class EmmcReserveState(val label: String) {
@@ -157,6 +158,112 @@ object SystemParsers {
         )
     }
 
+    fun parseSizeTokenToBytes(token: String): Long {
+        val clean = token.trim().uppercase()
+        if (clean.isEmpty()) return 0L
+        val numPart = clean.takeWhile { it.isDigit() || it == '.' }
+        val value = numPart.toDoubleOrNull() ?: return 0L
+        val unit = clean.removePrefix(numPart)
+        val multiplier = when (unit) {
+            "G", "GB", "GIB" -> 1024.0 * 1024.0 * 1024.0
+            "M", "MB", "MIB" -> 1024.0 * 1024.0
+            "K", "KB", "KIB", "" -> 1024.0
+            "B" -> 1.0
+            else -> 1024.0
+        }
+        return (value * multiplier).toLong().coerceAtLeast(0L)
+    }
+
+    private val ANSI_ESCAPE_REGEX = Regex("\\u001B\\[[;\\d]*[A-Za-z]")
+    private val IGNORED_NOISE_PROCS = setOf("top", "ps", "sh", "grep", "logcat")
+
+    private fun isKernelOrNoiseProcess(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) return true
+        val base = trimmed.substringBefore(' ').substringAfterLast('/').lowercase()
+        if (base in IGNORED_NOISE_PROCS) return true
+        return base.startsWith("kworker") ||
+            base.startsWith("ksoftirqd") ||
+            base.startsWith("migration") ||
+            base.startsWith("rcu_")
+    }
+
+    fun parseTopCommandOutput(raw: String, limit: Int = 15): List<ProcessStat> {
+        val cleaned = ANSI_ESCAPE_REGEX.replace(raw, "")
+        val lines = cleaned.lines()
+
+        // 1. Header-driven Toybox `top -b -n 1` format
+        val headerIdx = lines.indexOfFirst { line ->
+            val u = line.uppercase()
+            u.contains("PID") && (u.contains("%CPU") || u.contains("[CPU"))
+        }
+        if (headerIdx >= 0) {
+            // Toybox often glues state and sorted column together like `S[%CPU]`
+            val cols = lines[headerIdx]
+                .replace("[", " ")
+                .replace("]", " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .map { it.uppercase() }
+            val pidIdx = cols.indexOf("PID")
+            val cpuIdx = cols.indexOfFirst { it == "%CPU" || it == "CPU" }
+            val resIdx = cols.indexOfFirst { it == "RES" || it == "RSS" }
+            val nameIdx = cols.indexOfFirst { it == "ARGS" || it == "NAME" || it == "CMD" || it == "COMMAND" }
+
+            if (pidIdx >= 0 && cpuIdx >= 0 && nameIdx >= 0) {
+                val parsed = mutableListOf<ProcessStat>()
+                for (line in lines.drop(headerIdx + 1)) {
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) continue
+                    val parts = trimmed.split(Regex("\\s+"), limit = nameIdx + 1)
+                    if (parts.size <= nameIdx) continue
+                    val pid = parts.getOrNull(pidIdx)?.toIntOrNull() ?: continue
+                    val cpu = parts.getOrNull(cpuIdx)?.trimEnd('%')?.toFloatOrNull() ?: 0f
+                    val rssBytes = if (resIdx >= 0) {
+                        parseSizeTokenToBytes(parts.getOrNull(resIdx).orEmpty())
+                    } else {
+                        0L
+                    }
+                    val rawName = parts.getOrNull(nameIdx)?.trim().orEmpty()
+                    val displayName = rawName.substringBefore(' ').ifEmpty { rawName }
+                    if (isKernelOrNoiseProcess(displayName)) continue
+                    if (cpu <= 0f && rssBytes <= 0L) continue
+                    parsed.add(ProcessStat(pid, cpu, rssBytes, displayName))
+                }
+                if (parsed.isNotEmpty()) {
+                    return parsed
+                        .sortedWith(compareByDescending<ProcessStat> { it.cpuPercent }.thenByDescending { it.rssBytes })
+                        .take(limit)
+                }
+            }
+        }
+
+        // 2. Compact 4-column `top -o PID,%CPU,RES,ARGS` (with or without header)
+        val compact = mutableListOf<ProcessStat>()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            val parts = trimmed.split(Regex("\\s+"), limit = 4)
+            if (parts.size < 4) continue
+            val pid = parts[0].toIntOrNull() ?: continue
+            val cpu = parts[1].trimEnd('%').toFloatOrNull() ?: continue
+            val rssBytes = parseSizeTokenToBytes(parts[2])
+            val name = parts[3].trim().substringBefore(' ')
+            if (isKernelOrNoiseProcess(name)) continue
+            if (cpu <= 0f && rssBytes <= 0L) continue
+            compact.add(ProcessStat(pid, cpu, rssBytes, name))
+        }
+        if (compact.isNotEmpty()) {
+            return compact
+                .sortedWith(compareByDescending<ProcessStat> { it.cpuPercent }.thenByDescending { it.rssBytes })
+                .take(limit)
+        }
+
+        // 3. Fallback `ps -Ao pid,pcpu,rss,name` (skipping zero-RSS kernel threads)
+        return parseTopProcesses(cleaned, limit)
+    }
+
     fun parseTopProcesses(raw: String, limit: Int = 15): List<ProcessStat> {
         val list = mutableListOf<ProcessStat>()
         for (line in raw.lineSequence()) {
@@ -166,6 +273,8 @@ object SystemParsers {
             val rssKb = m.groupValues[3].toLongOrNull() ?: 0L
             val name = m.groupValues[4].trim()
             if (name.isEmpty() || name.equals("NAME", ignoreCase = true)) continue
+            if (isKernelOrNoiseProcess(name)) continue
+            if (cpu <= 0f && rssKb <= 0L) continue
             list.add(ProcessStat(pid, cpu, rssKb * 1024L, name))
         }
         return list.sortedWith(compareByDescending<ProcessStat> { it.cpuPercent }.thenByDescending { it.rssBytes })

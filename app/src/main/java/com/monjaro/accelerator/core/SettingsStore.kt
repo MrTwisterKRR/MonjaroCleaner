@@ -96,6 +96,24 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_AUTO_BOOST_BOOT, value).apply()
         }
 
+    var autoCheckUpdates: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATES, value).apply()
+        }
+
+    var skippedUpdateTag: String?
+        get() = prefs.getString(KEY_SKIPPED_UPDATE_TAG, null)
+        set(value) {
+            prefs.edit().putString(KEY_SKIPPED_UPDATE_TAG, value).apply()
+        }
+
+    var autoUploadCrashes: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPLOAD_CRASHES, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_UPLOAD_CRASHES, value).apply()
+        }
+
     var lastBootBoostMillis: Long
         get() = prefs.getLong(KEY_LAST_BOOT_BOOST, 0L)
         set(value) {
@@ -174,6 +192,7 @@ class SettingsStore(context: Context) {
             put("autoForceStop", autoForceStop)
             put("themePreference", themePreference.name)
             put("autoBoostOnBoot", autoBoostOnBoot)
+            put("autoCheckUpdates", autoCheckUpdates)
             put("whitelist", JSONArray(whitelist.sorted()))
         }
         return root.toString(2)
@@ -195,6 +214,7 @@ class SettingsStore(context: Context) {
                 themePreference = runCatching { ThemePreference.valueOf(it) }.getOrDefault(ThemePreference.DARK)
             }
             if (root.has("autoBoostOnBoot")) autoBoostOnBoot = root.optBoolean("autoBoostOnBoot", false)
+            if (root.has("autoCheckUpdates")) autoCheckUpdates = root.optBoolean("autoCheckUpdates", true)
             root.optJSONArray("whitelist")?.let { arr ->
                 val list = LinkedHashSet<String>()
                 for (i in 0 until arr.length()) {
@@ -249,6 +269,9 @@ class SettingsStore(context: Context) {
         private const val KEY_THEME = "theme_preference"
         private const val KEY_WHITELIST = "whitelist_packages"
         private const val KEY_AUTO_BOOST_BOOT = "auto_boost_on_boot"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
+        private const val KEY_AUTO_UPLOAD_CRASHES = "auto_upload_crashes"
         private const val KEY_LAST_BOOT_BOOST = "last_boot_boost_ms"
         private const val KEY_LAUNCH_TIMES_JSON = "launch_times_json"
         private const val KEY_RECORDS_JSON = "accelerated_records_json"

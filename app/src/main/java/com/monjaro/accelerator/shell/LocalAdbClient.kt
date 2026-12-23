@@ -53,8 +53,8 @@ class LocalAdbClient(
                     throw e
                 } catch (e: IOException) {
                     closeLocked()
-                    // Reconnect once on broken pipe / EOF / stale adbd socket
-                    execLocked(command, timeoutMs, start)
+                    // The remote command may have executed before the disconnect. Never replay it blindly.
+                    throw e
                 }
             }
         }
@@ -86,7 +86,7 @@ class LocalAdbClient(
         sock.soTimeout = timeoutMs.coerceIn(1_000L, 120_000L).toInt()
 
         val localId = nextLocalId.getAndIncrement()
-        val wrapped = "$command; echo \"\"; echo \"$EXIT_MARKER\$?\""
+        val wrapped = "$command; rc=\$?; echo \"\"; echo \"$EXIT_MARKER\$rc\""
         val openPayload = "shell:$wrapped\u0000".toByteArray(Charsets.UTF_8)
         sendPacketLocked(A_OPEN, localId, 0, openPayload)
 

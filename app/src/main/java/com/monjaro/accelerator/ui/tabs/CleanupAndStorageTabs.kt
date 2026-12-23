@@ -70,7 +70,7 @@ fun CleanupTab(
         Text(
             text = "Очистка памяти и кэша",
             color = p.text,
-            fontSize = 18.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
         )
 
@@ -81,19 +81,19 @@ fun CleanupTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Rounded.Bolt, contentDescription = null, tint = p.success)
-                    Text("Очистка ОЗУ (умное ускорение)", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Очистка ОЗУ (умное ускорение)", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 LinearProgressIndicator(
                     progress = { state.ram.usedFraction },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    modifier = Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(6.dp)),
                     color = if (state.ram.usedFraction > 0.85f) p.danger else p.accent,
                     trackColor = p.hover,
                 )
                 Text(
                     text = "Свободно ${SystemParsers.formatBytes(state.ram.availableBytes)} из ${SystemParsers.formatBytes(state.ram.totalBytes)}. Не трогает активный экран, музыку, белый список и пакеты машины.",
                     color = p.textDim,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
                 )
                 state.lastBoostReport?.let { rep ->
                     StoreTag(
@@ -119,13 +119,13 @@ fun CleanupTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = p.accentText)
-                    Text("Кэш сторонних приложений", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Кэш сторонних приложений", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text(
                     text = "Чистит кэш только пользовательских программ вне белого списка. Офлайн-карты навигаторов и кэш музыки остаются нетронутыми.",
                     color = p.textDim,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
                 )
                 state.lastCacheReport?.let { rep ->
                     StoreTag(
@@ -162,11 +162,11 @@ fun CleanupTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Поиск мусора и остатков", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Поиск мусора и остатков", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "Старые APK в Download, временные файлы и папки удалённых программ (не отмечены автоматически).",
                         color = p.textDim,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,13 +207,13 @@ fun CleanupTab(
                                 colors = CheckboxDefaults.colors(checkedColor = p.btnPrimary),
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, color = p.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${item.kind.label} · ${item.path}", color = p.textFaint, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.name, color = p.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${item.kind.label} · ${item.path}", color = p.textFaint, fontSize = 14.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text(
                                 text = SystemParsers.formatBytes(item.sizeBytes),
                                 color = p.textDim,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 fontFamily = FontFamily.Monospace,
                             )
                         }
@@ -223,14 +223,14 @@ fun CleanupTab(
                 Text(
                     text = "Нажмите «Найти мусор» для проверки внутренней памяти.",
                     color = p.textFaint,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
         }
 
         // Whitelist manager
         StoreCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Белый список (не трогать при очистке ОЗУ и кэша)", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Белый список (не трогать при очистке ОЗУ и кэша)", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -269,11 +269,11 @@ fun StorageTab(
             ) {
                 Icon(Icons.Rounded.Storage, contentDescription = null, tint = p.accentText, modifier = Modifier.size(28.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Накопитель и здоровье eMMC/UFS", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Накопитель и здоровье eMMC/UFS", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Свободно ${SystemParsers.formatBytes(state.dataStorage.freeBytes)} из ${SystemParsers.formatBytes(state.dataStorage.totalBytes)}",
                         color = p.textDim,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -296,7 +296,7 @@ fun StorageTab(
 
             LinearProgressIndicator(
                 progress = { state.dataStorage.usedFraction },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                modifier = Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(6.dp)),
                 color = if (state.dataStorage.usedFraction > 0.85f) p.warning else p.success,
                 trackColor = p.hover,
             )
@@ -346,7 +346,7 @@ fun StorageTab(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     state.trimLogLines.forEach { line ->
-                        Text(line, color = p.textDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(line, color = p.textDim, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
@@ -380,13 +380,13 @@ fun StorageTab(
                                 ) {
                                     AppIconImage(app.packageName, app.appName, 42.dp, viewModel::loadIcon)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(app.appName, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(app.packageName, color = p.textFaint, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(app.appName, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(app.packageName, color = p.textFaint, fontSize = 14.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(
                                         text = SystemParsers.formatBytes(app.apkSizeBytes),
                                         color = p.text,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -412,7 +412,7 @@ fun StorageTab(
                         Text(
                             text = state.currentFolderPath,
                             color = p.text,
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
@@ -425,9 +425,9 @@ fun StorageTab(
                     }
 
                     if (state.isLoadingFolders) {
-                        Text("Сканирование папок...", color = p.textFaint, fontSize = 13.sp)
+                        Text("Сканирование папок...", color = p.textFaint, fontSize = 15.sp)
                     } else if (state.folderItems.isEmpty()) {
-                        Text("Папка пуста или нет доступа", color = p.textFaint, fontSize = 13.sp)
+                        Text("Папка пуста или нет доступа", color = p.textFaint, fontSize = 15.sp)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.folderItems.forEach { item ->
@@ -451,7 +451,7 @@ fun StorageTab(
                                     Text(
                                         text = item.name,
                                         color = p.text,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.sp,
                                         modifier = Modifier.weight(1f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -459,7 +459,7 @@ fun StorageTab(
                                     Text(
                                         text = SystemParsers.formatBytes(item.sizeBytes),
                                         color = p.textDim,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                         fontFamily = FontFamily.Monospace,
                                     )
                                 }
@@ -474,11 +474,11 @@ fun StorageTab(
                     Text(
                         text = "Резервные копии в /sdcard/MonjaroCleaner/apk",
                         color = p.textDim,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                     if (state.savedApks.isEmpty()) {
-                        Text("Пока нет сохранённых APK. Сохраните их из вкладки «Ускорение» или «Приложения».", color = p.textFaint, fontSize = 13.sp)
+                        Text("Пока нет сохранённых APK. Сохраните их из вкладки «Ускорение» или «Приложения».", color = p.textFaint, fontSize = 15.sp)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.savedApks.forEach { apk ->
@@ -494,11 +494,11 @@ fun StorageTab(
                                 ) {
                                     Icon(Icons.Rounded.InstallMobile, contentDescription = null, tint = p.accentText)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(apk.name, color = p.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(apk.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             text = "${SystemParsers.formatBytes(apk.sizeBytes)} · ${dateFmt.format(Date(apk.lastModifiedMillis))}",
                                             color = p.textFaint,
-                                            fontSize = 11.sp,
+                                            fontSize = 14.sp,
                                             fontFamily = FontFamily.Monospace,
                                         )
                                     }

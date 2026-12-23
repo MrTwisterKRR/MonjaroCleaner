@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.monjaro.accelerator.BuildConfig
 import com.monjaro.accelerator.core.CompileMode
 import com.monjaro.accelerator.core.SystemParsers
 import com.monjaro.accelerator.shell.CommandLogEntry
@@ -51,6 +52,7 @@ import com.monjaro.accelerator.ui.components.StoreSecondaryButton
 import com.monjaro.accelerator.ui.components.StoreTag
 import com.monjaro.accelerator.ui.theme.MonjaroTheme
 import com.monjaro.accelerator.ui.theme.ThemePreference
+import com.monjaro.accelerator.update.UpdatePhase
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,11 +73,18 @@ fun DiagnosticsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Диагностика ГУ", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            StoreSecondaryButton(
-                text = "Экспорт отчёта ZIP",
-                onClick = viewModel::exportDiagnosticZip,
-            )
+            Text("Диагностика ГУ", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StoreSecondaryButton(
+                    text = "Экспорт отчёта ZIP",
+                    onClick = viewModel::exportDiagnosticZip,
+                )
+                StorePrimaryButton(
+                    text = if (state.isUploadingLogs) "Отправка..." else "Отправить отчёт",
+                    enabled = !state.isUploadingLogs,
+                    onClick = { viewModel.uploadLogsToPrivateGitHub(includeCrash = true) },
+                )
+            }
         }
 
         Row(
@@ -92,92 +101,113 @@ fun DiagnosticsTab(
         }
 
         when (state.diagnosticsSubTab) {
-            DiagnosticsSubTab.CPU -> {
-                StoreCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text("Загрузка процессора (по ядрам)", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = state.cpuSnapshot?.let { "Общая нагрузка: ${it.usage.totalPercent}%" } ?: "Нажмите «Замерить CPU»",
-                                color = p.textDim,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        StorePrimaryButton(
-                            text = if (state.isSamplingCpu) "Замер..." else "Замерить CPU",
-                            enabled = connection.isConnected && !state.isSamplingCpu,
-                            onClick = viewModel::sampleCpu,
-                        )
-                    }
 
-                    state.cpuSnapshot?.let { snap ->
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            snap.usage.corePercents.chunked(4).forEachIndexed { rowIdx, cores ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    cores.forEachIndexed { colIdx, pct ->
-                                        val coreNum = rowIdx * 4 + colIdx
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(p.input)
-                                                .border(1.dp, p.border, RoundedCornerShape(8.dp))
-                                                .padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text("CPU$coreNum", color = p.textFaint, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                                Text("$pct%", color = p.text, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                                            }
-                                            LinearProgressIndicator(
-                                                progress = { pct / 100f },
-                                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                                color = if (pct >= 70) p.danger else if (pct >= 40) p.warning else p.success,
-                                                trackColor = p.hover,
-                                            )
+            DiagnosticsSubTab.CPU -> {
+                var filter by remember { mutableStateOf(0) }
+                androidx.compose.runtime.LaunchedEffect(connection.isConnected) {
+                    if (connection.isConnected) while (true) {
+                        viewModel.sampleCpu()
+                        kotlinx.coroutines.delay(3000L)
+                    }
+                }
+                StoreCard(modifier = Modifier.fillMaxWidth()) {
+                    val snap = state.cpuSnapshot
+                    val pct = snap?.usage?.totalPercent ?: 0
+                    val tone = if (pct >= 85) p.danger else if (pct >= 60) p.warning else p.success
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("Процессор", color = p.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(if (snap == null) "—" else "$pct%", color = tone, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                                Column {
+                                    Text(if (snap == null) "Нет измерения" else if (pct >= 85) "Высокая нагрузка" else if (pct >= 60) "Повышенная нагрузка" else "Нормальная нагрузка",
+                                        color = p.text, fontSize = 15.sp)
+                                    Text(if (snap == null) "Проверьте подключение" else "${snap.usage.corePercents.size} ядер • единая шкала 0–100%",
+                                        color = p.textDim, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        StorePrimaryButton(text = if (state.isSamplingCpu) "Замер..." else "Обновить",
+                            enabled = connection.isConnected && !state.isSamplingCpu, onClick = viewModel::sampleCpu)
+                    }
+                    if (snap != null) {
+                        LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                            color = tone, trackColor = p.hover)
+                        Text("История нагрузки · последние 60 секунд", color = p.textDim, fontSize = 13.sp)
+                        val points = state.cpuHistory
+                        val gridColor = p.border
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(70.dp)) {
+                            for (v in listOf(0f, .5f, 1f)) {
+                                val y = size.height * v
+                                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
+                            }
+                            if (points.size > 1) {
+                                val end = points.last().first
+                                points.zipWithNext().forEach { (a, b) ->
+                                    val x1 = ((a.first - end + 60000L) / 60000f).coerceIn(0f, 1f) * size.width
+                                    val x2 = ((b.first - end + 60000L) / 60000f).coerceIn(0f, 1f) * size.width
+                                    val y1 = size.height * (1f - a.second / 100f)
+                                    val y2 = size.height * (1f - b.second / 100f)
+                                    drawLine(tone, androidx.compose.ui.geometry.Offset(x1, y1), androidx.compose.ui.geometry.Offset(x2, y2), 3f)
+                                }
+                            }
+                        }
+                        Text("Нагрузка отдельных ядер", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        snap.usage.corePercents.chunked(4).forEachIndexed { ri, cores ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                cores.forEachIndexed { ci, used ->
+                                    val c = if (used >= 85) p.danger else if (used >= 60) p.warning else p.success
+                                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(p.input).padding(10.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("CPU${ri * 4 + ci}", color = p.textDim, fontSize = 13.sp)
+                                            Text("$used%", color = c, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                         }
+                                        LinearProgressIndicator(progress = { used / 100f },
+                                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), color = c, trackColor = p.hover)
                                     }
                                 }
                             }
                         }
-
-                        if (snap.topProcesses.isNotEmpty()) {
-                            Text("Топ процессов", color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                snap.topProcesses.forEach { proc ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(p.input)
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(proc.name, color = p.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            text = "${proc.cpuPercent}% · ${SystemParsers.formatBytes(proc.rssBytes)}",
-                                            color = p.textDim,
-                                            fontSize = 12.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                        )
-                                    }
+                        val unaccounted = (pct.toFloat() - snap.measuredProcessPercent).coerceAtLeast(0f)
+                        Text(if (snap.measuredProcessCount == 0) "Список процессов недоступен: ограничения прошивки" else
+                            "Учтено ${snap.measuredProcessCount} процессов • прочая/неучтённая нагрузка: ${String.format(java.util.Locale.US, "%.1f", unaccounted)}%",
+                            color = p.textDim, fontSize = 13.sp)
+                    }
+                }
+                state.cpuSnapshot?.let { snap ->
+                    StoreCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Кто нагружает ГУ", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("Все", "Приложения", "Система").forEachIndexed { index, label ->
+                                    FilterPill(label = label, selected = filter == index, onClick = { filter = index })
                                 }
+                            }
+                        }
+                        Text("CPU — доля всей мощности; ОЗУ — RSS, не суммарная память", color = p.textDim, fontSize = 13.sp)
+                        val list = snap.topProcesses.filter { filter == 0 || (filter == 1 && it.isUserApp) || (filter == 2 && !it.isUserApp) }
+                        if (list.isEmpty()) Text("Нет доступных процессов для выбранного фильтра", color = p.textDim)
+                        list.forEach { proc ->
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.input).padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(proc.name, color = p.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("PID ${proc.pid} · ${if(proc.isUserApp) "Приложение" else "Система / служба"}", color = p.textFaint, fontSize = 11.sp)
+                                    }
+                                    Text("${String.format(java.util.Locale.US, "%.1f", proc.cpuPercent)}%  ·  ${SystemParsers.formatBytes(proc.rssBytes)}",
+                                        color = p.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                LinearProgressIndicator(progress = { (proc.cpuPercent / 100f).coerceIn(0f,1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = if (proc.cpuPercent >= 25) p.warning else p.accent, trackColor = p.hover)
                             }
                         }
                     }
                 }
             }
+
 
             DiagnosticsSubTab.CRASHES -> {
                 StoreCard(modifier = Modifier.fillMaxWidth()) {
@@ -186,11 +216,11 @@ fun DiagnosticsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Сбои и ошибки (logcat crash)", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Сбои и ошибки (logcat crash)", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         StoreSecondaryButton("Обновить", onClick = viewModel::loadCrashes)
                     }
                     if (state.crashes.isEmpty()) {
-                        Text("Критических сбоев в буфере не обнаружено.", color = p.textFaint, fontSize = 13.sp)
+                        Text("Критических сбоев в буфере не обнаружено.", color = p.textFaint, fontSize = 15.sp)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.crashes.forEach { crash ->
@@ -203,8 +233,8 @@ fun DiagnosticsTab(
                                         .padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    Text("${crash.timestamp} · ${crash.process}", color = p.danger, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                                    Text(crash.summary, color = p.textDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    Text("${crash.timestamp} · ${crash.process}", color = p.danger, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+                                    Text(crash.summary, color = p.textDim, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                                 }
                             }
                         }
@@ -219,11 +249,11 @@ fun DiagnosticsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Сетевой трафик приложений (с запуска ГУ)", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Сетевой трафик приложений (с запуска ГУ)", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         StoreSecondaryButton("Обновить", onClick = viewModel::loadTraffic)
                     }
                     if (state.traffic.isEmpty()) {
-                        Text("Нет данных о трафике сторонних приложений.", color = p.textFaint, fontSize = 13.sp)
+                        Text("Нет данных о трафике сторонних приложений.", color = p.textFaint, fontSize = 15.sp)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.traffic.forEach { t ->
@@ -235,11 +265,11 @@ fun DiagnosticsTab(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(t.appName, color = p.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.appName, color = p.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         text = "↓ ${SystemParsers.formatBytes(t.rxBytes)}  ↑ ${SystemParsers.formatBytes(t.txBytes)}",
                                         color = p.textDim,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                         fontFamily = FontFamily.Monospace,
                                     )
                                 }
@@ -251,12 +281,12 @@ fun DiagnosticsTab(
 
             DiagnosticsSubTab.SYSLOG -> {
                 StoreCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("Системный журнал прошивки (logcat_sdcard)", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Системный журнал прошивки (logcat_sdcard)", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "На Geely Monjaro служба logcat_sdcard непрерывно пишет ~1 ГБ по кругу в /data/log. Перед визитом к дилеру рекомендуется снова включить.",
                         color = p.textDim,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StoreTag(
@@ -299,11 +329,11 @@ fun DiagnosticsTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Журнал команд ADB / Root / Shizuku (${logs.size})", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Журнал команд ADB / Root / Shizuku (${logs.size})", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         StoreSecondaryButton("Очистить", onClick = viewModel::clearLogs)
                     }
                     if (logs.isEmpty()) {
-                        Text("Команды ещё не выполнялись.", color = p.textFaint, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        Text("Команды ещё не выполнялись.", color = p.textFaint, fontSize = 15.sp, fontFamily = FontFamily.Monospace)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             logs.forEach { entry ->
@@ -323,19 +353,19 @@ fun DiagnosticsTab(
                                         Text(
                                             text = "${fmt.format(Date(entry.timestampMillis))} · ${entry.backend.label}",
                                             color = p.textFaint,
-                                            fontSize = 11.sp,
+                                            fontSize = 14.sp,
                                             fontFamily = FontFamily.Monospace,
                                         )
                                         Text(
                                             text = "exit=${entry.exitCode} · ${entry.durationMs}ms",
                                             color = if (entry.exitCode == 0) p.success else p.danger,
-                                            fontSize = 11.sp,
+                                            fontSize = 14.sp,
                                             fontFamily = FontFamily.Monospace,
                                         )
                                     }
-                                    Text("$ ${entry.command}", color = p.text, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                    Text("$ ${entry.command}", color = p.text, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                                     if (entry.output.isNotBlank()) {
-                                        Text(entry.output, color = p.textDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                        Text(entry.output, color = p.textDim, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                                     }
                                 }
                             }
@@ -351,6 +381,7 @@ fun DiagnosticsTab(
 fun SettingsTab(
     state: AppUiState,
     connection: ConnectionState,
+    updateState: UpdatePhase,
     viewModel: MainViewModel,
 ) {
     val p = MonjaroTheme.palette
@@ -364,11 +395,11 @@ fun SettingsTab(
     var autoBoostOnBoot by remember(s) { mutableStateOf(s.autoBoostOnBoot) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Настройки", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("Настройки", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
         // Connection channel card
         StoreCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Канал выполнения системных команд", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Канал выполнения системных команд", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -442,13 +473,13 @@ fun SettingsTab(
             Text(
                 text = "MonjaroCleaner работает по Local ADB (127.0.0.1:5555) без обязательного Shizuku, а также поддерживает Root (su) и Shizuku.",
                 color = p.textFaint,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
         }
 
         // Compile mode + Automation
         StoreCard(modifier = Modifier.fillMaxWidth()) {
-            Text("AOT-компиляция и автоматизация", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("AOT-компиляция и автоматизация", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CompileMode.entries.forEach { mode ->
                     val active = compileMode == mode
@@ -461,8 +492,8 @@ fun SettingsTab(
                             .clickable { compileMode = mode }
                             .padding(12.dp),
                     ) {
-                        Text(mode.flag, color = if (active) p.text else p.textDim, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                        Text(mode.description, color = p.textFaint, fontSize = 11.sp, lineHeight = 15.sp)
+                        Text(mode.flag, color = if (active) p.text else p.textDim, fontSize = 16.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        Text(mode.description, color = p.textFaint, fontSize = 14.sp, lineHeight = 20.sp)
                     }
                 }
             }
@@ -489,9 +520,95 @@ fun SettingsTab(
             )
         }
 
+        // Auto-updates card
+        StoreCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Обновления приложения", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Автоматическая проверка новых версий · SHA-256 и проверка подписи",
+                        color = p.textFaint,
+                        fontSize = 14.sp,
+                    )
+                }
+                StoreTag(text = "v${BuildConfig.VERSION_NAME}")
+            }
+
+            SettingSwitchRow(
+                title = "Автопроверка обновлений при запуске",
+                subtitle = "Тихо проверяет обновления при наличии интернета",
+                checked = state.settings.autoCheckUpdates,
+                onCheckedChange = viewModel::setAutoCheckUpdates,
+            )
+
+            val (statusText, statusOk, statusWarn) = when (updateState) {
+                is UpdatePhase.Checking -> Triple("Проверка обновлений...", false, false)
+                is UpdatePhase.UpToDate -> Triple("Установлена актуальная версия", true, false)
+                is UpdatePhase.Available -> Triple("Доступна версия ${updateState.release.tagName}", true, true)
+                is UpdatePhase.Downloading -> Triple("Загрузка ${(updateState.progress * 100).toInt()}%", false, false)
+                is UpdatePhase.Verifying -> Triple("Проверка SHA-256 и подписи...", false, false)
+                is UpdatePhase.Installing -> Triple("Установка обновления...", true, false)
+                is UpdatePhase.Error -> Triple(updateState.message, false, true)
+                UpdatePhase.Idle -> Triple("Ещё не проверялось", false, false)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                StoreTag(
+                    text = statusText,
+                    textColor = when {
+                        statusWarn -> p.warning
+                        statusOk -> p.success
+                        else -> p.textDim
+                    },
+                    bgColor = when {
+                        statusWarn -> p.warningBg
+                        statusOk -> p.successBg
+                        else -> p.hover
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (updateState is UpdatePhase.Available) {
+                        StorePrimaryButton(
+                            text = "Обновить ${updateState.release.tagName}",
+                            onClick = viewModel::openUpdateDialog,
+                        )
+                    }
+                    StoreSecondaryButton(
+                        text = if (updateState is UpdatePhase.Checking) "Проверка..." else "Проверить обновления",
+                        enabled = updateState !is UpdatePhase.Checking && updateState !is UpdatePhase.Downloading,
+                        onClick = viewModel::checkForUpdatesManual,
+                    )
+                }
+            }
+        }
+
+        // Clean user-facing crash reporting card (no repo/token fields)
+        StoreCard(modifier = Modifier.fillMaxWidth()) {
+            Text("Отчёты о сбоях и диагностика", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            SettingSwitchRow(
+                title = "Автоотправка отчётов о сбоях",
+                subtitle = "Помогает быстрее исправлять ошибки после падения",
+                checked = state.settings.autoUploadCrashes,
+                onCheckedChange = viewModel::setAutoUploadCrashes,
+            )
+            StoreSecondaryButton(
+                text = if (state.isUploadingLogs) "Отправка..." else "Отправить диагностический отчёт",
+                enabled = !state.isUploadingLogs,
+                onClick = { viewModel.uploadLogsToPrivateGitHub(includeCrash = false) },
+            )
+        }
+
         // Theme + Backup
         StoreCard(modifier = Modifier.fillMaxWidth()) {
-            Text("Тема оформления и резервная копия", color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Тема оформления и резервная копия", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemePreference.entries.forEach { pref ->
                     FilterPill(
@@ -506,9 +623,9 @@ fun SettingsTab(
                 StoreSecondaryButton("Восстановить настройки", onClick = viewModel::restoreSettingsFromSdcard)
             }
             Text(
-                text = "MonjaroCleaner v2.0.0 · Палитра в стиле MonjaroDev Store · Все системные приложения защищены.",
+                text = "MonjaroCleaner v${BuildConfig.VERSION_NAME} · Палитра в стиле MonjaroDev Store · Все системные приложения защищены.",
                 color = p.textFaint,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
         }
     }
@@ -528,8 +645,8 @@ private fun SettingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = p.textFaint, fontSize = 12.sp)
+            Text(title, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = p.textFaint, fontSize = 14.sp)
         }
         Switch(
             checked = checked,

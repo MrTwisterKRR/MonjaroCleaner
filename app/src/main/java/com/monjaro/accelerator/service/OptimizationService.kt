@@ -71,6 +71,13 @@ data class OptimizationJobState(
     val lastCompletedSuccess: Boolean? = null,
     val lastDexoptInfo: DexoptInfo? = null,
     val completionToken: Long = 0L,
+    val progressFraction: Float? = null,
+    val estimatedTotalSeconds: Int = 0,
+    val remainingSeconds: Int? = null,
+    val dexCount: Int = 0,
+    val apkSizeBytes: Long = 0L,
+    val liveTelemetry: String? = null,
+    val liveLogLine: String? = null,
 )
 
 class OptimizationService : Service() {
@@ -204,86 +211,120 @@ class OptimizationService : Service() {
     ) {
         val mode = item.mode
         val freeBeforeBytes = runCatching { android.os.StatFs("/data").availableBytes }.getOrDefault(0L)
-        updateProgress(item, JobStage.COMPILING, startMillis, "Запуск cmd package compile -m ${mode.flag} -f")
+        val appInfo = repo.getApplicationInfoSafe(safePkg)
+        val apkSizeBytes = runCatching {
+            val base = appInfo?.sourceDir?.let { java.io.File(it).length() } ?: 0L
+            val splits = appInfo?.splitSourceDirs?.sumOf { java.io.File(it).length() } ?: 0L
+            base + splits
+        }.getOrDefault(0L)
+        val dexCount = runCatching {
+            val src = appInfo?.sourceDir ?: return@runCatching 0
+            java.util.zip.ZipFile(src).use { zip ->
+                zip.entries().asSequence().count { e ->
+                    !e.isDirectory && e.name.endsWith(".dex", ignoreCase = true) && !e.name.contains('/')
+                }
+            }
+        }.getOrDefault(0)
 
-        // Fully detach stdin/stdout/stderr and ignore SIGHUP so adbd closes the shell stream immediately.
-        val launchCmd = buildLaunchCommand(mode.flag, safePkg)
-
-        val launchRes = shell.exec(launchCmd, timeoutMs = 15_000L)
-        val timedOutOnLaunch = launchRes.output.contains("Read timed out", ignoreCase = true)
-        if (!launchRes.isSuccess && launchRes.output.contains("Нет подключения")) {
-            emitFinished(item, false, launchRes.output, null)
+        val estimatedTotalSec = estimateCompileSeconds(apkSizeBytes, mode)
+        val runId = "${startMillis}_$safePkg"
+        val doneFile = "/data/local/tmp/mboost_$runId.done"
+        val outFile = "/data/local/tmp/mboost_$runId.log"
+        // Never start a second AOT operation while the firmware reports a compiler active.
+        val existing = shell.exec("pidof dex2oat dex2oat32 dex2oat64 2>/dev/null; ps -A -o ARGS 2>/dev/null", timeoutMs = 8_000L)
+        if (!existing.isSuccess || existing.output.lineSequence().any {
+                val line = it.trim()
+                line.matches(Regex("[0-9 ]+")) || (line.contains("dex2oat") && !line.contains("pidof") && !line.contains("grep")) ||
+                    (line.startsWith("cmd package compile") && !line.contains("grep"))
+            }) {
+            synchronized(queue) { queue.clear() }
+            emitFinished(item, false, "Другой dex2oat активен или состояние не подтверждено. Повторите после завершения.", null)
             return
         }
-        if (timedOutOnLaunch) {
-            updateProgress(item, JobStage.COMPILING, startMillis, "Запуск в фоне (проверка dex2oat)...")
-        }
+        updateProgress(item, JobStage.COMPILING, startMillis, "Запуск компиляции ${mode.flag}",
+            progressFraction = null, estimatedTotalSeconds = estimatedTotalSec, remainingSeconds = null,
+            dexCount = dexCount, apkSizeBytes = apkSizeBytes, liveTelemetry = null, liveLogLine = null)
 
-        var doneMarkerPresent = false
+        val launchRes = shell.exec(buildLaunchCommand(mode.flag, safePkg, doneFile, outFile), timeoutMs = 15_000L)
+        // Do not retry a command that might already be running after a broken connection.
+        var doneExit: Int? = null
         var seenDex2Oat = false
+        var consecutiveIdle = 0
         var elapsedSec = 0
-
+        var lastPoll = ""
+        var lastLogLine: String? = null
         while (elapsedSec < MAX_COMPILE_TIMEOUT_SEC) {
             delay(POLL_INTERVAL_MS)
             elapsedSec = ((System.currentTimeMillis() - startMillis) / 1000L).toInt()
-
-            val pollCmd = "if [ -f $DONE_FILE ]; then echo DONE:\$(cat $DONE_FILE); else echo RUNNING; fi; " +
+            val pollCmd = "if [ -f $doneFile ]; then echo DONE:\$(cat $doneFile); else echo RUNNING; fi; " +
                 "PID=\$(pidof dex2oat dex2oat32 dex2oat64 2>/dev/null); if [ -n \"\$PID\" ]; then echo dex2oat:\$PID; fi; " +
-                "ps -A 2>/dev/null | grep -E 'dex2oat|cmd package'"
+                "ps -Ao pcpu,rss,args 2>/dev/null | grep -E 'dex2oat|cmd package compile'; " +
+                "echo __LOG__; logcat -d -t 25 -s dex2oat dex2oat32 dex2oat64 installd 2>/dev/null | grep -v '^---' | tail -n 1"
             val pollRes = shell.exec(pollCmd, timeoutMs = 10_000L, silentLog = true)
-            val output = pollRes.output
-
-            if (output.contains("DONE:")) {
-                doneMarkerPresent = true
-                break
+            if (!pollRes.isSuccess) {
+                updateProgress(item, JobStage.COMPILING, startMillis, "Связь прервана — проверяю состояние",
+                    progressFraction = null, remainingSeconds = null)
+                continue
             }
-
-            val dexRunning = DexoptParser.isDex2OatRunning(output)
-            val cmdRunning = output.lineSequence().any {
-                val l = it.lowercase()
-                l.contains("cmd") && l.contains("package") && !l.contains("grep")
+            lastPoll = pollRes.output
+            val psPart = lastPoll.substringBefore("__LOG__")
+            lastLogLine = lastPoll.substringAfter("__LOG__", "").trim().lineSequence().lastOrNull { it.isNotBlank() }?.take(180)
+            doneExit = parseDoneExit(psPart)
+            if (doneExit != null) break
+            val dexRunning = DexoptParser.isDex2OatRunning(psPart)
+            val cmdRunning = psPart.lineSequence().any {
+                val line = it.lowercase()
+                line.contains("cmd package compile") && !line.contains("grep") && !line.contains("pidof")
             }
             if (dexRunning || cmdRunning) {
                 seenDex2Oat = true
-            }
-
-            val msg = if (dexRunning) {
-                "Выполняется dex2oat (${formatDuration(elapsedSec)})"
-            } else {
-                "Ожидание завершения (${formatDuration(elapsedSec)})"
-            }
-            updateProgress(item, JobStage.COMPILING, startMillis, msg)
-
-            // If after 25s no marker and no process exists, stop waiting and inspect output/dumpsys.
-            if (!doneMarkerPresent && !dexRunning && !cmdRunning && elapsedSec >= 25 && !seenDex2Oat) {
-                break
-            }
-            if (!doneMarkerPresent && !dexRunning && !cmdRunning && elapsedSec >= 20 && seenDex2Oat) {
-                // Brief double-check before exiting
-                delay(1_500L)
-                val check = shell.exec("if [ -f $DONE_FILE ]; then echo DONE:\$(cat $DONE_FILE); fi", timeoutMs = 8_000L, silentLog = true)
-                if (check.output.contains("DONE:")) doneMarkerPresent = true
-                break
-            }
+                consecutiveIdle = 0
+            } else consecutiveIdle++
+            val telemetry = parseDex2OatTelemetry(psPart)
+            val msg = if (dexRunning || cmdRunning) "Компиляция выполняется • ${formatDuration(elapsedSec)}"
+                else "Ожидаю подтверждение завершения • ${formatDuration(elapsedSec)}"
+            updateProgress(item, JobStage.COMPILING, startMillis, msg, progressFraction = null,
+                estimatedTotalSeconds = estimatedTotalSec, remainingSeconds = null,
+                dexCount = dexCount, apkSizeBytes = apkSizeBytes, liveTelemetry = telemetry, liveLogLine = lastLogLine)
+            // Confirm idle on several independent successful polls. An unavailable ps is not idle.
+            if (consecutiveIdle >= 6 && elapsedSec >= if (seenDex2Oat) 35 else 45) break
         }
 
-        val logRes = shell.exec("cat $OUT_LOG_FILE 2>/dev/null; rm -f $DONE_FILE $OUT_LOG_FILE", timeoutMs = 10_000L)
+        // The per-run log is kept for diagnosis, including the actual exit code.
+        val logRes = shell.exec("cat $outFile 2>/dev/null", timeoutMs = 10_000L)
         val compileLog = logRes.output.trim()
-
-        updateProgress(item, JobStage.VERIFYING, startMillis, "Проверка Dexopt статуса...")
-        val dexopt = repo.querySingleDexopt(safePkg)
-
-        if (store.autoForceStop) {
-            updateProgress(item, JobStage.RESTARTING, startMillis, "Остановка процесса для применения...")
-            shell.exec("am force-stop $safePkg", timeoutMs = 10_000L)
+        val causeRes = shell.exec(
+            "logcat -d -t 500 -s dex2oat dex2oat32 dex2oat64 installd AndroidRuntime 2>/dev/null | tail -n 100",
+            timeoutMs = 10_000L, silentLog = true)
+        val dexoptRaw = shell.exec("dumpsys package $safePkg", timeoutMs = 25_000L, silentLog = true)
+        val dexopt = DexoptParser.parseSinglePackage(dexoptRaw.output, safePkg)
+        val filters = DexoptParser.parseAllFilters(dexoptRaw.output)
+        runCatching {
+            java.io.File(filesDir, "aot-last.txt").writeText(buildString {
+                appendLine("package=$safePkg mode=${mode.flag} duration=${elapsedSec}s exit=$doneExit")
+                appendLine("launchExit=${launchRes.exitCode}"); appendLine(launchRes.output)
+                appendLine("lastPoll:"); appendLine(lastPoll)
+                appendLine("compileLog:"); appendLine(compileLog)
+                appendLine("dexopt filters: $filters"); appendLine(dexopt.rawSnippet)
+                appendLine("compiler logcat:"); appendLine(causeRes.output)
+            }.takeLast(96_000))
         }
-
+        updateProgress(item, JobStage.VERIFYING, startMillis, "Проверка фактического результата",
+            progressFraction = null, remainingSeconds = null, dexCount = dexCount, apkSizeBytes = apkSizeBytes)
         val expectedStatus = when (mode) {
             CompileMode.SPEED -> DexoptStatus.SPEED
             CompileMode.SPEED_PROFILE -> DexoptStatus.SPEED_PROFILE
         }
-        val verified = dexopt.status == expectedStatus ||
-            (compileLog.contains("Success", ignoreCase = true) && dexopt.status == DexoptStatus.UNKNOWN)
+        val verified = doneExit == 0 && dexoptRaw.isSuccess && filters.isNotEmpty() &&
+            filters.all { DexoptParser.mapFilterToStatus(it) == expectedStatus }
+        if (verified && store.autoForceStop) {
+            shell.exec("am force-stop $safePkg", timeoutMs = 10_000L)
+        }
+        if (doneExit == null) {
+            // Uncertain or still running: no restart, no automatic next job.
+            synchronized(queue) { queue.clear() }
+        }
+
 
         if (verified) {
             val freeAfterBytes = runCatching { android.os.StatFs("/data").availableBytes }.getOrDefault(0L)
@@ -312,7 +353,9 @@ class OptimizationService : Service() {
                 timeoutMs = 8_000L,
             )
             val detail = when {
-                elapsedSec >= MAX_COMPILE_TIMEOUT_SEC -> "Таймаут компиляции (10 мин)"
+                doneExit == null && elapsedSec >= MAX_COMPILE_TIMEOUT_SEC -> "Не подтверждено за 30 мин; компиляция может продолжаться"
+                doneExit == null -> "Нет маркера завершения; состояние не подтверждено"
+                doneExit != 0 -> "Код компиляции $doneExit: ${compileLog.take(130)}"
                 compileLog.isNotBlank() -> compileLog.take(200)
                 causeRes.output.isNotBlank() -> causeRes.output.take(180)
                 else -> "Текущий статус: ${dexopt.rawFilter ?: dexopt.status.badgeText}"
@@ -372,7 +415,19 @@ class OptimizationService : Service() {
         emitFinished(item, res.isSuccess, msg, null)
     }
 
-    private fun updateProgress(item: JobItem, stage: JobStage, startMillis: Long, message: String) {
+    private fun updateProgress(
+        item: JobItem,
+        stage: JobStage,
+        startMillis: Long,
+        message: String,
+        progressFraction: Float? = null,
+        estimatedTotalSeconds: Int = _jobState.value.estimatedTotalSeconds,
+        remainingSeconds: Int? = _jobState.value.remainingSeconds,
+        dexCount: Int = _jobState.value.dexCount,
+        apkSizeBytes: Long = _jobState.value.apkSizeBytes,
+        liveTelemetry: String? = _jobState.value.liveTelemetry,
+        liveLogLine: String? = _jobState.value.liveLogLine,
+    ) {
         val elapsed = ((System.currentTimeMillis() - startMillis) / 1000L).toInt()
         updateState(
             _jobState.value.copy(
@@ -385,6 +440,13 @@ class OptimizationService : Service() {
                 queueIndex = processedCount,
                 queueTotal = totalEnqueued,
                 statusMessage = message,
+                progressFraction = progressFraction,
+                estimatedTotalSeconds = estimatedTotalSeconds,
+                remainingSeconds = remainingSeconds,
+                dexCount = dexCount,
+                apkSizeBytes = apkSizeBytes,
+                liveTelemetry = liveTelemetry,
+                liveLogLine = liveLogLine,
             )
         )
         notifyProgress("${item.appName}: $message", elapsed)
@@ -413,6 +475,8 @@ class OptimizationService : Service() {
                 lastCompletedSuccess = success,
                 lastDexoptInfo = dexoptInfo,
                 completionToken = currentToken,
+                progressFraction = 1.0f,
+                remainingSeconds = 0,
             )
         )
     }
@@ -468,7 +532,7 @@ class OptimizationService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MonjaroBoost::CompileLock").apply {
             setReferenceCounted(false)
-            acquire(15 * 60 * 1000L)
+            acquire(35 * 60 * 1000L)
         }
     }
 
@@ -489,7 +553,7 @@ class OptimizationService : Service() {
         private const val CHANNEL_ID = "monjaro_boost_compile"
         private const val NOTIFICATION_ID = 4201
         private const val POLL_INTERVAL_MS = 2_500L
-        private const val MAX_COMPILE_TIMEOUT_SEC = 600
+        private const val MAX_COMPILE_TIMEOUT_SEC = 1800
 
         private const val DONE_FILE = "/data/local/tmp/mboost_done"
         private const val OUT_LOG_FILE = "/data/local/tmp/mboost_out.log"
@@ -502,10 +566,42 @@ class OptimizationService : Service() {
         private val _jobState = MutableStateFlow(OptimizationJobState())
         val jobState: StateFlow<OptimizationJobState> = _jobState.asStateFlow()
 
-        internal fun buildLaunchCommand(modeFlag: String, safePkg: String): String =
-            "sh -c 'rm -f $DONE_FILE $OUT_LOG_FILE; " +
-                "nohup sh -c \"cmd package compile -m $modeFlag -f $safePkg > $OUT_LOG_FILE 2>&1; " +
-                "echo \\\$? > $DONE_FILE\" </dev/null >/dev/null 2>&1 &'"
+        internal fun buildLaunchCommand(modeFlag: String, safePkg: String,
+            doneFile: String = DONE_FILE, outFile: String = OUT_LOG_FILE): String =
+            "sh -c 'umask 077; nohup sh -c \"cmd package compile -m $modeFlag -f $safePkg > $outFile 2>&1; " +
+                "echo \\\$? > $doneFile\" </dev/null >$outFile 2>&1 &'"
+
+        internal fun parseDoneExit(raw: String): Int? =
+            Regex("(?m)^DONE:(-?\\d+)[ \\r]*$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        private val PS_TELEMETRY_REGEX = Regex("^\\s*([0-9]+(?:\\.[0-9]+)?)\\s+(\\d+)\\s+(.+)$")
+
+        internal fun estimateCompileSeconds(apkSizeBytes: Long, mode: CompileMode): Int {
+            val sizeMb = (apkSizeBytes / (1024.0 * 1024.0)).coerceAtLeast(1.0)
+            return when (mode) {
+                CompileMode.SPEED -> (sizeMb * 2.4).toInt().coerceIn(25, 420)
+                CompileMode.SPEED_PROFILE -> (sizeMb * 0.75).toInt().coerceIn(15, 180)
+            }
+        }
+
+        internal fun parseDex2OatTelemetry(psOutput: String): String? {
+            var cpuSum = 0.0
+            var rssKbSum = 0L
+            var matched = false
+
+            for (line in psOutput.lineSequence()) {
+                val lower = line.lowercase()
+                if (!lower.contains("dex2oat") || lower.contains("grep")) continue
+                val m = PS_TELEMETRY_REGEX.matchEntire(line) ?: continue
+                cpuSum += m.groupValues[1].toDoubleOrNull() ?: 0.0
+                rssKbSum += m.groupValues[2].toLongOrNull() ?: 0L
+                matched = true
+            }
+
+            if (!matched) return null
+            val rssMb = (rssKbSum / 1024L).coerceAtLeast(1L)
+            return "CPU ~${String.format(java.util.Locale.US, "%.2f", cpuSum / 100.0)} ядра (среднее ps) · ОЗУ $rssMb МБ"
+        }
 
         fun formatDuration(totalSeconds: Int): String {
             val mins = totalSeconds / 60

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,8 +28,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.monjaro.accelerator.BuildConfig
 import com.monjaro.accelerator.ui.components.ActiveJobStrip
 import com.monjaro.accelerator.ui.components.MonjaroTopBar
+import com.monjaro.accelerator.ui.components.StorePrimaryButton
+import com.monjaro.accelerator.ui.components.StoreSecondaryButton
+import com.monjaro.accelerator.ui.components.UpdateBanner
+import com.monjaro.accelerator.ui.components.UpdateDialog
 import com.monjaro.accelerator.ui.tabs.BoostTab
 import com.monjaro.accelerator.ui.tabs.CleanupTab
 import com.monjaro.accelerator.ui.tabs.DiagnosticsTab
@@ -38,6 +42,7 @@ import com.monjaro.accelerator.ui.tabs.OverviewTab
 import com.monjaro.accelerator.ui.tabs.SettingsTab
 import com.monjaro.accelerator.ui.tabs.StorageTab
 import com.monjaro.accelerator.ui.theme.MonjaroTheme
+import com.monjaro.accelerator.update.UpdatePhase
 
 @Composable
 fun MonjaroBoostScreen(viewModel: MainViewModel) {
@@ -45,6 +50,7 @@ fun MonjaroBoostScreen(viewModel: MainViewModel) {
     val connection by viewModel.connectionState.collectAsStateWithLifecycle()
     val jobState by viewModel.jobState.collectAsStateWithLifecycle()
     val logs by viewModel.logs.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val p = MonjaroTheme.palette
 
     Column(
@@ -67,19 +73,70 @@ fun MonjaroBoostScreen(viewModel: MainViewModel) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.TopCenter,
         ) {
-            val isWide = maxWidth >= 820.dp
+            val isWide = maxWidth >= 700.dp
             Column(
                 modifier = Modifier
-                    .widthIn(max = 1200.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 AnimatedVisibility(visible = jobState.isRunning) {
                     ActiveJobStrip(jobState = jobState)
+                }
+
+                val availableRelease = (updateState as? UpdatePhase.Available)?.release
+                val showBanner = availableRelease != null &&
+                    !availableRelease.tagName.equals(state.settings.skippedUpdateTag, ignoreCase = true)
+                AnimatedVisibility(visible = showBanner) {
+                    availableRelease?.let { release ->
+                        UpdateBanner(
+                            release = release,
+                            onOpen = viewModel::openUpdateDialog,
+                            onLater = { viewModel.skipUpdate(release.tagName) },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = state.pendingCrashText != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = p.panel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, p.dangerBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Обнаружен сбой прошлого запуска",
+                                    color = p.danger,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Отчёт сохранён локально. Можно отправить разработчику.",
+                                    color = p.textDim,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                            StoreSecondaryButton(
+                                text = "Скрыть",
+                                onClick = viewModel::dismissPendingCrash,
+                            )
+                            StorePrimaryButton(
+                                text = if (state.isUploadingLogs) "Отправка..." else "Отправить",
+                                enabled = !state.isUploadingLogs,
+                                onClick = { viewModel.uploadLogsToPrivateGitHub(includeCrash = true) },
+                            )
+                        }
+                    }
                 }
 
                 AnimatedVisibility(visible = state.feedbackBanner != null) {
@@ -100,7 +157,7 @@ fun MonjaroBoostScreen(viewModel: MainViewModel) {
                             Text(
                                 text = state.feedbackBanner.orEmpty(),
                                 color = if (isErr) p.danger else p.success,
-                                fontSize = 13.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f),
                             )
@@ -149,17 +206,28 @@ fun MonjaroBoostScreen(viewModel: MainViewModel) {
                     MainTab.SETTINGS -> SettingsTab(
                         state = state,
                         connection = connection,
+                        updateState = updateState,
                         viewModel = viewModel,
                     )
                 }
 
                 Text(
-                    text = "MonjaroCleaner v2.0.0 · Объединённый комбайн для Geely Monjaro (Local ADB / Root / Shizuku)",
+                    text = "MonjaroCleaner v${BuildConfig.VERSION_NAME} · Geely Monjaro (Local ADB / Root / Shizuku)",
                     color = p.textFaint,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                 )
             }
         }
+    }
+
+    if (state.showUpdateDialog) {
+        UpdateDialog(
+            phase = updateState,
+            isSilentChannelConnected = connection.isConnected,
+            onInstall = viewModel::startUpdateInstall,
+            onSkip = viewModel::skipUpdate,
+            onDismiss = viewModel::closeUpdateDialog,
+        )
     }
 }

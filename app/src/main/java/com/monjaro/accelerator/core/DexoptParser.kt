@@ -76,6 +76,14 @@ object DexoptParser {
         return parsePackageBlock(packageName, relevantLines)
     }
 
+    fun parseAllFilters(raw: String): List<String> {
+        val lines = raw.lines()
+        val start = lines.indexOfFirst { it.trim().startsWith("Dexopt state:", ignoreCase = true) }
+        if (start < 0) return emptyList()
+        return lines.drop(start + 1).takeWhile { it.isBlank() || it.startsWith(" ") || it.startsWith("\t") }
+            .mapNotNull { STATUS_BRACKET_REGEX.find(it)?.groupValues?.getOrNull(1) ?: STATUS_KV_REGEX.find(it)?.groupValues?.getOrNull(1) }
+    }
+
     fun isDex2OatRunning(psOutput: String): Boolean {
         return psOutput.lineSequence().any { line ->
             val lower = line.lowercase()

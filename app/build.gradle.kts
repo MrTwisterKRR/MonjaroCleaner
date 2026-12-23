@@ -1,8 +1,27 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val githubLogsRepo = (localProps.getProperty("github.logs.repo")
+    ?: System.getenv("GITHUB_LOGS_REPO")
+    ?: "MrTwisterKRR/MonjaroCleaner-Logs")
+    .trim()
+    .replace("\"", "")
+val githubLogsToken = (localProps.getProperty("github.logs.token")
+    ?: System.getenv("GITHUB_LOGS_TOKEN")
+    ?: "")
+    .trim()
+    .replace("\"", "")
 
 android {
     namespace = "com.monjaro.accelerator"
@@ -12,8 +31,11 @@ android {
         applicationId = "com.monjaro.accelerator"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 9
+        versionName = "2.2.2"
+
+        buildConfigField("String", "GITHUB_LOGS_REPO", "\"$githubLogsRepo\"")
+        buildConfigField("String", "GITHUB_LOGS_TOKEN", "\"$githubLogsToken\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -84,4 +106,5 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
 }

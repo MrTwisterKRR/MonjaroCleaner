@@ -16,6 +16,7 @@ import com.monjaro.accelerator.core.RamSnapshot
 import com.monjaro.accelerator.core.SettingsStore
 import com.monjaro.accelerator.core.StorageHealthInfo
 import com.monjaro.accelerator.core.SystemParsers
+import com.monjaro.accelerator.diag.CrashReporter
 import com.monjaro.accelerator.domain.AppTrafficStat
 import com.monjaro.accelerator.domain.CacheClearReport
 import com.monjaro.accelerator.domain.CpuDiagnosticsSnapshot
@@ -32,6 +33,8 @@ import com.monjaro.accelerator.shell.CommandLogEntry
 import com.monjaro.accelerator.shell.ConnectionState
 import com.monjaro.accelerator.shell.ShellBackendType
 import com.monjaro.accelerator.ui.theme.ThemePreference
+import com.monjaro.accelerator.update.UpdatePhase
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,6 +80,9 @@ data class SettingsUiState(
     val compileMode: CompileMode = CompileMode.SPEED,
     val autoForceStop: Boolean = true,
     val autoBoostOnBoot: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val skippedUpdateTag: String? = null,
+    val autoUploadCrashes: Boolean = true,
     val themePreference: ThemePreference = ThemePreference.DARK,
     val whitelist: Set<String> = emptySet(),
 )
@@ -117,9 +123,17 @@ data class AppUiState(
     val diagnosticsSubTab: DiagnosticsSubTab = DiagnosticsSubTab.CPU,
     val cpuSnapshot: CpuDiagnosticsSnapshot? = null,
     val isSamplingCpu: Boolean = false,
+    val cpuHistory: List<Pair<Long, Int>> = emptyList(),
     val crashes: List<CrashEntry> = emptyList(),
     val traffic: List<AppTrafficStat> = emptyList(),
     val systemLogger: SystemLoggerState = SystemLoggerState(),
+
+    // Auto-update UI
+    val showUpdateDialog: Boolean = false,
+
+    // Private crash/log reporting
+    val pendingCrashText: String? = null,
+    val isUploadingLogs: Boolean = false,
 ) {
     val yandexApp: AppEntry? get() = allApps.firstOrNull { it.isPinnedYandex }
     val installedApps: List<AppEntry> get() = allApps.filter { it.isInstalled }
@@ -160,10 +174,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val ramManager = app.ramAndCleanupManager
     private val storageManager = app.storageAndApkManager
     private val diagnosticsManager = app.diagnosticsManager
+    private val updateManager = app.updateManager
+    private val privateLogUploader = app.privateLogUploader
 
     val connectionState: StateFlow<ConnectionState> = shellManager.connectionState
     val jobState: StateFlow<OptimizationJobState> = OptimizationService.jobState
     val logs: StateFlow<List<CommandLogEntry>> = shellManager.logs
+    val updateState: StateFlow<UpdatePhase> = updateManager.state
 
     private val _state = MutableStateFlow(AppUiState(settings = readSettings()))
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -182,18 +199,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val localApps = repository.loadApps(queryDexopt = false)
             val ram = ramManager.readRam()
             val apks = storageManager.listSavedApks()
+            val pendingCrash = CrashReporter.readPendingCrash(app)
             _state.update {
                 it.copy(
                     allApps = localApps,
                     ram = ram,
                     savedApks = apks,
+                    pendingCrashText = pendingCrash,
                     isLoadingApps = false,
                 )
+            }
+
+            if (pendingCrash != null &&
+                settingsStore.autoUploadCrashes &&
+                com.monjaro.accelerator.BuildConfig.GITHUB_LOGS_TOKEN.isNotBlank()
+            ) {
+                launch {
+                    val body = privateLogUploader.collectFullDiagnosticsBody(pendingCrash)
+                    val res = privateLogUploader.uploadPrivateIssue(
+                        title = "Auto-crash v${com.monjaro.accelerator.BuildConfig.VERSION_NAME}",
+                        body = body,
+                        labels = listOf("crash", "auto"),
+                    )
+                    if (res.isSuccess) {
+                        CrashReporter.clearPendingCrash(app)
+                        _state.update { it.copy(pendingCrashText = null) }
+                    }
+                }
             }
 
             val conn = shellManager.connect(_state.value.settings.preferredBackend)
             if (conn.isConnected) {
                 refreshAll(reconnectIfNeeded = false)
+            }
+
+            if (settingsStore.autoCheckUpdates) {
+                launch {
+                    delay(3_000L)
+                    updateManager.checkForUpdates(
+                        silent = true,
+                        skippedTag = settingsStore.skippedUpdateTag,
+                    )
+                }
             }
         }
     }
@@ -593,14 +640,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+
     fun sampleCpu() {
-        if (!connectionState.value.isConnected) return
+        if (!connectionState.value.isConnected || _state.value.isSamplingCpu) return
+        _state.update { it.copy(isSamplingCpu = true) }
         viewModelScope.launch {
-            _state.update { it.copy(isSamplingCpu = true) }
-            val snap = diagnosticsManager.sampleCpu()
-            _state.update { it.copy(cpuSnapshot = snap, isSamplingCpu = false) }
+            try {
+                val snap = diagnosticsManager.sampleCpu()
+                val now = android.os.SystemClock.elapsedRealtime()
+                _state.update {
+                    val recent = it.cpuHistory.filter { p -> now - p.first <= 60_000L }
+                    it.copy(cpuSnapshot = snap, cpuHistory = if (snap != null) recent + (now to snap.usage.totalPercent) else recent)
+                }
+            } finally {
+                _state.update { it.copy(isSamplingCpu = false) }
+            }
         }
     }
+
 
     fun loadCrashes() {
         viewModelScope.launch {
@@ -725,6 +782,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Auto-Update ---
+    fun checkForUpdatesManual() {
+        viewModelScope.launch {
+            val res = updateManager.checkForUpdates(silent = false, skippedTag = null)
+            when (res) {
+                is UpdatePhase.Available -> {
+                    settingsStore.skippedUpdateTag = null
+                    _state.update { it.copy(settings = readSettings(), showUpdateDialog = true) }
+                }
+                is UpdatePhase.UpToDate -> showFeedback("У вас установлена последняя версия", false)
+                is UpdatePhase.Error -> showFeedback(res.message, true)
+                else -> Unit
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        _state.update { it.copy(showUpdateDialog = true) }
+    }
+
+    fun closeUpdateDialog() {
+        _state.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startUpdateInstall() {
+        val phase = updateManager.state.value
+        val release = when (phase) {
+            is UpdatePhase.Available -> phase.release
+            is UpdatePhase.Error -> phase.release
+            else -> null
+        } ?: return
+        viewModelScope.launch {
+            updateManager.downloadAndInstall(release)
+        }
+    }
+
+    fun skipUpdate(tag: String) {
+        settingsStore.skippedUpdateTag = tag
+        _state.update { it.copy(settings = readSettings(), showUpdateDialog = false) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        settingsStore.autoCheckUpdates = enabled
+        _state.update { it.copy(settings = readSettings()) }
+    }
+
+    // --- Private GitHub Log Reporting ---
+    fun uploadLogsToPrivateGitHub(includeCrash: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(isUploadingLogs = true) }
+            val crash = if (includeCrash) _state.value.pendingCrashText ?: CrashReporter.readPendingCrash(app) else null
+            val body = privateLogUploader.collectFullDiagnosticsBody(crash)
+            val title = if (crash != null) {
+                "Crash report v${com.monjaro.accelerator.BuildConfig.VERSION_NAME}"
+            } else {
+                "Diagnostic log v${com.monjaro.accelerator.BuildConfig.VERSION_NAME}"
+            }
+            val labels = if (crash != null) listOf("crash") else listOf("diagnostics")
+            val res = privateLogUploader.uploadPrivateIssue(
+                title = title,
+                body = body,
+                labels = labels,
+            )
+            _state.update { it.copy(isUploadingLogs = false) }
+            res.onSuccess { msg ->
+                if (crash != null) {
+                    CrashReporter.clearPendingCrash(app)
+                    _state.update { it.copy(pendingCrashText = null) }
+                }
+                showFeedback(msg, false)
+            }.onFailure { err ->
+                showFeedback(err.message ?: "Не удалось отправить логи", true)
+            }
+        }
+    }
+
+    fun dismissPendingCrash() {
+        CrashReporter.clearPendingCrash(app)
+        _state.update { it.copy(pendingCrashText = null) }
+    }
+
+    fun setAutoUploadCrashes(enabled: Boolean) {
+        settingsStore.autoUploadCrashes = enabled
+        _state.update { it.copy(settings = readSettings()) }
+    }
+
     fun onShizukuPermissionChanged(granted: Boolean) {
         shellManager.refreshShizukuFlags()
         if (granted) {
@@ -755,6 +898,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         compileMode = settingsStore.compileMode,
         autoForceStop = settingsStore.autoForceStop,
         autoBoostOnBoot = settingsStore.autoBoostOnBoot,
+        autoCheckUpdates = settingsStore.autoCheckUpdates,
+        skippedUpdateTag = settingsStore.skippedUpdateTag,
+        autoUploadCrashes = settingsStore.autoUploadCrashes,
         themePreference = settingsStore.themePreference,
         whitelist = settingsStore.whitelist,
     )
