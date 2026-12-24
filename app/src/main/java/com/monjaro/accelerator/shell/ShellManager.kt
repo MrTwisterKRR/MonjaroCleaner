@@ -115,7 +115,12 @@ class ShellManager(
         return failed
     }
 
-    suspend fun exec(command: String, timeoutMs: Long = 30_000L, silentLog: Boolean = false): ShellResult {
+    suspend fun exec(
+        command: String,
+        timeoutMs: Long = 30_000L,
+        silentLog: Boolean = false,
+        retryOnDisconnect: Boolean = false,
+    ): ShellResult {
         var executor = activeExecutor
         if (executor == null) {
             val state = connect()
@@ -137,6 +142,28 @@ class ShellManager(
         val result = try {
             current.exec(command, timeoutMs)
         } catch (e: Exception) {
+            if (retryOnDisconnect && e is java.io.IOException) {
+                val reconnected = connect()
+                if (reconnected.isConnected) {
+                    val retryExecutor = activeExecutor
+                    if (retryExecutor != null) {
+                        try {
+                            val retryRes = retryExecutor.exec(command, timeoutMs)
+                            if (!silentLog) recordLog(command, retryRes)
+                            return retryRes
+                        } catch (retryError: Exception) {
+                            val res = ShellResult(
+                                exitCode = -1,
+                                output = retryError.message ?: "Ошибка выполнения команды после переподключения",
+                                backend = retryExecutor.backendType,
+                                durationMs = System.currentTimeMillis() - start,
+                            )
+                            if (!silentLog) recordLog(command, res)
+                            return res
+                        }
+                    }
+                }
+            }
             val res = ShellResult(
                 exitCode = -1,
                 output = e.message ?: "Ошибка выполнения команды",

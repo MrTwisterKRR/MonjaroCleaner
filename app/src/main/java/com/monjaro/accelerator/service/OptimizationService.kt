@@ -244,14 +244,11 @@ class OptimizationService : Service() {
         val doneFile = "/data/local/tmp/mboost_$runId.done"
         val outFile = "/data/local/tmp/mboost_$runId.log"
         // Never start a second AOT operation while the firmware reports a compiler active.
-        val existing = shell.exec("pidof dex2oat dex2oat32 dex2oat64 2>/dev/null; ps -A -o ARGS 2>/dev/null", timeoutMs = 8_000L)
-        if (!existing.isSuccess || existing.output.lineSequence().any {
-                val line = it.trim()
-                line.matches(Regex("[0-9 ]+")) || (line.contains("dex2oat") && !line.contains("pidof") && !line.contains("grep")) ||
-                    (line.startsWith("cmd package compile") && !line.contains("grep"))
-            }) {
+        val existing = shell.exec(ACTIVE_COMPILER_CHECK_CMD, timeoutMs = 8_000L, retryOnDisconnect = true)
+        val conflict = detectActiveCompilerConflict(existing.isSuccess, existing.output)
+        if (conflict != null) {
             synchronized(queue) { queue.clear() }
-            emitFinished(item, false, "Другой dex2oat активен или состояние не подтверждено. Повторите после завершения.", null)
+            emitFinished(item, false, conflict, null)
             return
         }
         updateProgress(item, aotStage, startMillis, "Запуск $compilerFlag",
@@ -311,7 +308,7 @@ class OptimizationService : Service() {
         val logRes = shell.exec("cat $outFile 2>/dev/null", timeoutMs = 10_000L)
         val compileLog = logRes.output.trim()
         val causeRes = shell.exec(
-            "logcat -d -v threadtime -t 1600 -s dex2oat dex2oat32 dex2oat64 installd AndroidRuntime 2>/dev/null | tail -n 400",
+            "logcat -d -v threadtime -s dex2oat:V dex2oat32:V dex2oat64:V installd:V PackageDexOptimizer:V PackageManager:W lmkd:V lowmemorykiller:V AndroidRuntime:E 2>/dev/null | tail -n 400",
             timeoutMs = 10_000L, silentLog = true)
         val dexoptRaw = shell.exec("dumpsys package $safePkg", timeoutMs = 25_000L, silentLog = true)
         val dexopt = DexoptParser.parseSinglePackage(dexoptRaw.output, safePkg)
@@ -370,7 +367,11 @@ class OptimizationService : Service() {
             emitFinished(item, true, "Ускорено: $statusLabel (${formatDuration(elapsedSec)})$sizeNote", dexopt)
         } else {
             val relevantCause = targetCompilerLines(causeRes.output, safePkg, compilerPids)
-                .lineSequence().lastOrNull { it.contains(" E ") || it.contains(" F ") || it.contains("fail", ignoreCase = true) }.orEmpty()
+                .lineSequence().lastOrNull {
+                    it.contains(" E ") || it.contains(" F ") || it.contains("fail", ignoreCase = true) ||
+                        it.contains("kill", ignoreCase = true) || it.contains("oom", ignoreCase = true) ||
+                        it.contains("out of memory", ignoreCase = true)
+                }.orEmpty()
             val detail = when {
                 doneExit == null && elapsedSec >= MAX_COMPILE_TIMEOUT_SEC -> "Не подтверждено за 30 мин; компиляция может продолжаться"
                 doneExit == null -> "Нет маркера завершения; состояние не подтверждено"
@@ -555,10 +556,48 @@ class OptimizationService : Service() {
         private val _jobState = MutableStateFlow(OptimizationJobState())
         val jobState: StateFlow<OptimizationJobState> = _jobState.asStateFlow()
 
+        internal const val ACTIVE_COMPILER_CHECK_CMD =
+            "echo __PIDOF__; pidof dex2oat dex2oat32 dex2oat64 2>/dev/null; echo __PS__; ps -A -o pid,args 2>/dev/null"
+
+        private val PID_NUMBER_REGEX = Regex("\\b\\d+\\b")
+        private val DEX2OAT_PROC_REGEX = Regex("(^|[/\\s])dex2oat(32|64)?(\\s|$)", RegexOption.IGNORE_CASE)
+
+        internal fun detectActiveCompilerConflict(readOk: Boolean, output: String): String? {
+            if (!readOk) {
+                val detail = output.trim().take(120).ifBlank { "ошибка ADB/shell" }
+                return "Не удалось проверить состояние dex2oat ($detail). Повторите попытку."
+            }
+            if (!output.contains("__PS__")) {
+                return "Неполный ответ проверки процессов; состояние компилятора не подтверждено."
+            }
+            val pidofSection = output.substringAfter("__PIDOF__", "").substringBefore("__PS__")
+            val pids = PID_NUMBER_REGEX.findAll(pidofSection).map { it.value }.toList()
+            if (pids.isNotEmpty()) {
+                return "Другой dex2oat активен (PID ${pids.joinToString(", ")}). Повторите после завершения."
+            }
+            val psSection = output.substringAfter("__PS__", "")
+            val activeLine = psSection.lineSequence().map { it.trim() }.firstOrNull { line ->
+                if (line.isEmpty()) return@firstOrNull false
+                val upper = line.uppercase()
+                if (upper.startsWith("PID ") && upper.contains("ARGS")) return@firstOrNull false
+                if (line.contains("__PIDOF__") || line.contains("__PS__") ||
+                    line.contains("pidof") || line.contains("grep")
+                ) {
+                    return@firstOrNull false
+                }
+                DEX2OAT_PROC_REGEX.containsMatchIn(line) ||
+                    line.contains("cmd package compile", ignoreCase = true)
+            }
+            if (activeLine != null) {
+                return "Другой процесс компиляции активен: ${activeLine.take(90)}. Повторите после завершения."
+            }
+            return null
+        }
+
         internal fun buildLaunchCommand(modeFlag: String, safePkg: String,
             doneFile: String = DONE_FILE, outFile: String = OUT_LOG_FILE): String =
             "sh -c 'umask 077; nohup sh -c \"cmd package compile -m $modeFlag -f $safePkg > $outFile 2>&1; " +
-                "echo \\\$? > $doneFile\" </dev/null >$outFile 2>&1 &'"
+                "echo \\\$? > $doneFile\" </dev/null >/dev/null 2>&1 &'"
 
         internal fun parseDoneExit(raw: String): Int? =
             Regex("(?m)^DONE:(-?\\d+)[ \\r]*$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -581,9 +620,13 @@ class OptimizationService : Service() {
 
         // Threadtime lines: MM-DD HH:MM:SS.mmm PID TID priority tag: message.
         private val LOG_PID = Regex("^\\s*\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+(\\d+)\\s+")
+        private val SYSTEM_KILL_OR_DEXOPT_TAG = Regex("\\b(lmkd|lowmemorykiller|PackageDexOptimizer|installd)\\b", RegexOption.IGNORE_CASE)
         internal fun targetCompilerLines(raw: String, pkg: String, pids: Set<String>): String =
             raw.lineSequence().filter { line ->
-                line.contains(pkg) || LOG_PID.find(line)?.groupValues?.getOrNull(1)?.let { it in pids } == true
+                line.contains(pkg) ||
+                    LOG_PID.find(line)?.groupValues?.getOrNull(1)?.let { it in pids } == true ||
+                    (SYSTEM_KILL_OR_DEXOPT_TAG.containsMatchIn(line) &&
+                        (line.contains("dex2oat", ignoreCase = true) || line.contains("dexopt", ignoreCase = true)))
             }.take(400).joinToString("\n")
 
         internal fun estimateCompileSeconds(apkSizeBytes: Long, mode: CompileMode): Int {

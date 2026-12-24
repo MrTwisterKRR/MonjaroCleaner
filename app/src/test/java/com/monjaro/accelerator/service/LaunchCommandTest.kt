@@ -15,7 +15,8 @@ class LaunchCommandTest {
     fun buildLaunchCommand_detachesStdioAndEscapesExitStatus() {
         val cmd = OptimizationService.buildLaunchCommand("speed", "ru.yandex.yandexnavi")
         assertTrue("Expected nohup in: $cmd", cmd.contains("nohup sh -c"))
-        assertTrue("Expected full stdio detachment in: $cmd", cmd.contains("</dev/null >/data/local/tmp/mboost_out.log 2>&1 &"))
+        assertTrue("Expected inner log redirect in: $cmd", cmd.contains("> /data/local/tmp/mboost_out.log 2>&1;"))
+        assertTrue("Expected detached outer stdio in: $cmd", cmd.contains("</dev/null >/dev/null 2>&1 &"))
         assertTrue(
             "Expected escaped exit code write in: $cmd",
             cmd.contains("echo \\\$? > /data/local/tmp/mboost_done"),
@@ -77,11 +78,63 @@ class LaunchCommandTest {
     fun targetCompilerLogExcludesUnrelatedProcesses() {
         val raw = "12-23 14:52:06.966 10635 11318 I dex2oat: related PID\n" +
             "12-23 14:52:07.000 888 999 E dex2oat: unrelated\n" +
-            "12-23 14:52:08.000 777 999 E installd: failed ru.yandex.yandexnavi"
+            "12-23 14:52:08.000 777 999 E installd: failed ru.yandex.yandexnavi\n" +
+            "12-23 14:52:08.500 500 501 I lmkd: Killing 'dex2oat64' (10635), adj 0\n" +
+            "12-23 14:52:08.700 500 501 I lmkd: Killing 'com.other.app' (9999), adj 900\n" +
+            "12-23 14:52:09.000 600 601 W PackageDexOptimizer: Failed to dexopt process"
         val filtered = OptimizationService.targetCompilerLines(raw, "ru.yandex.yandexnavi", setOf("10635"))
         assertTrue(filtered.contains("related PID"))
         assertTrue(filtered.contains("failed ru.yandex.yandexnavi"))
+        assertTrue(filtered.contains("Killing 'dex2oat64'"))
+        assertTrue(filtered.contains("Failed to dexopt process"))
         assertFalse(filtered.contains("unrelated"))
+        assertFalse(filtered.contains("com.other.app"))
+    }
+
+    @Test
+    fun detectActiveCompilerConflict_handlesCleanErrorsAndActiveProcesses() {
+        val clean = """
+            __PIDOF__
+            __PS__
+            PID ARGS
+            1234 sh -c echo __PIDOF__; pidof dex2oat dex2oat32 dex2oat64
+            5678 123456
+            9012 com.yandex.music
+        """.trimIndent()
+        assertNull(OptimizationService.detectActiveCompilerConflict(true, clean))
+
+        val pidofHit = """
+            __PIDOF__
+            10635 10640
+            __PS__
+            PID ARGS
+        """.trimIndent()
+        val pidMsg = OptimizationService.detectActiveCompilerConflict(true, pidofHit)
+        assertTrue("Expected PID detail in: $pidMsg", pidMsg != null && pidMsg.contains("10635") && pidMsg.contains("10640"))
+
+        val psDex2Oat = """
+            __PIDOF__
+            __PS__
+            PID ARGS
+            7777 /system/bin/dex2oat64 --zip-fd=5
+        """.trimIndent()
+        val psMsg = OptimizationService.detectActiveCompilerConflict(true, psDex2Oat)
+        assertTrue("Expected dex2oat64 detail in: $psMsg", psMsg != null && psMsg.contains("dex2oat64"))
+
+        val psCompile = """
+            __PIDOF__
+            __PS__
+            PID ARGS
+            8888 cmd package compile -m speed -f ru.yandex.yandexnavi
+        """.trimIndent()
+        val compileMsg = OptimizationService.detectActiveCompilerConflict(true, psCompile)
+        assertTrue("Expected cmd package compile detail in: $compileMsg", compileMsg != null && compileMsg.contains("cmd package compile"))
+
+        val readErr = OptimizationService.detectActiveCompilerConflict(false, "Соединение ADB закрыто")
+        assertTrue("Expected ADB error detail in: $readErr", readErr != null && readErr.contains("Соединение ADB закрыто"))
+
+        val incomplete = OptimizationService.detectActiveCompilerConflict(true, "__PIDOF__\n")
+        assertTrue("Expected incomplete message in: $incomplete", incomplete != null && incomplete.contains("Неполный ответ"))
     }
 
     @Test
